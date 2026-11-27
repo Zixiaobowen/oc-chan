@@ -27,7 +27,7 @@ export default function SystemView({ data, enabled, processOrder, onProcessOrder
         <p className="chart-note">{t('全机使用率 · 所有逻辑核心合计 100%', 'Total usage · All logical cores combined at 100%')}</p>
       </section>
       <section className="panel chart-panel">
-        <div className="section-heading"><h2><MemoryStick trigger="none" size={18} />{t('内存使用率', 'Memory usage')}</h2><strong className="chart-value">{(data.memoryUsed / data.memoryTotal * 100).toFixed(1)}<small>%</small></strong></div>
+        <div className="section-heading"><h2><MemoryStick trigger="none" size={18} />{t('内存使用率', 'Memory usage')}</h2><strong className="chart-value">{data.memoryTotal > 0 ? <>{(data.memoryUsed / data.memoryTotal * 100).toFixed(1)}<small>%</small></> : '—'}</strong></div>
         <Chart samples={data.history} field="memoryPercent" label={t('内存使用率', 'Memory usage')} />
         <p className="chart-note">{t('已用', 'Used')} {bytes(data.memoryUsed)} / {bytes(data.memoryTotal)}</p>
         <MemoryBreakdown data={data} />

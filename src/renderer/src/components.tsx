@@ -121,7 +121,8 @@ export function SectionHeader({ title, count, action, onAction }: { title: strin
 export function CollectorError({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   const { t } = useI18n()
   if (!error) return null
-  return <div role="alert" className="error-notice"><CircleAlert trigger="none" size={18} /><div><strong>{t('更新失败', 'Update failed')}</strong><p>{error}{t('。已有数据保留在上次采样状态。', '. Existing data remains at the last sample.')}</p></div><button className="button secondary" onClick={onRetry}><Sync trigger="none" size={14} />{t('重试', 'Retry')}</button></div>
+  const hasTerminalPunctuation = /[。.!！?？]$/.test(error.trimEnd())
+  return <div role="alert" className="error-notice"><CircleAlert trigger="none" size={18} /><div><strong>{t('更新失败', 'Update failed')}</strong><p>{error}{hasTerminalPunctuation ? t('已有数据保留在上次采样状态。', ' Existing data remains at the last sample.') : t('。已有数据保留在上次采样状态。', '. Existing data remains at the last sample.')}</p></div><button className="button secondary" onClick={onRetry}><Sync trigger="none" size={14} />{t('重试', 'Retry')}</button></div>
 }
 
 const sourceLabels: Record<string, string> = {

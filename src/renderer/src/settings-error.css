@@ -4,13 +4,14 @@
   margin-block-start: 24px;
   padding: 16px;
   border: 1px solid var(--error-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--error-surface);
   color: var(--ink);
   font-family: var(--ui-font);
   font-size: max(12px, calc(13px * var(--font-scale)));
   line-height: 1.75;
   overflow-wrap: anywhere;
+  box-shadow: var(--panel-highlight);
 }
 .settings-save-error h3 {
   color: var(--error);
@@ -22,8 +23,13 @@
 .settings-save-error-path strong, .settings-save-error-path code { display: block; }
 .settings-save-error-path code {
   margin-block-start: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
   font-size: inherit;
   white-space: pre-wrap;
+  word-break: break-word;
   user-select: text;
 }
 .settings-save-error ol { margin: 16px 0; padding-inline-start: 24px; }
@@ -33,15 +39,17 @@
   min-height: 44px;
   padding: 8px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-weight: 600;
   white-space: normal;
   overflow-wrap: anywhere;
+  box-shadow: var(--control-shadow);
 }
 .settings-save-error-retry:hover { background: var(--hover); }
+.settings-save-error-retry:active:not([aria-disabled='true']) { box-shadow: var(--control-press-shadow); }
 .settings-save-error-retry[aria-disabled='true'] { cursor: wait; }
 .settings-save-error-details {
   min-width: 0;

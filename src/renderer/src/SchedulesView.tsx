@@ -290,6 +290,7 @@ export default memo(function SchedulesView({ data, enabled, active, error, inten
   const focusPending = useRef(false)
   const restoreDetail = useRef<ScrollPosition | null>(open && !unavailable ? { ...memory.detail } : null)
   const [documentHidden, setDocumentHidden] = useState(() => !isDesktopDocumentVisible())
+  const [nativeHidden, setNativeHidden] = useState(() => isHeadlessDesktop() || document.hidden)
   const [retainedJob, setRetainedJob] = useState<ScheduledJob | undefined>(undefined)
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLElement>(null)
@@ -492,6 +493,7 @@ export default memo(function SchedulesView({ data, enabled, active, error, inten
       const hidden = !isDesktopDocumentVisible()
       if (hidden) void window.monitor?.cancelScheduleHistory().catch(reportDesktopFailure)
       setDocumentHidden(hidden)
+      setNativeHidden(isHeadlessDesktop() || document.hidden)
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
@@ -556,7 +558,7 @@ export default memo(function SchedulesView({ data, enabled, active, error, inten
       </div>
       {!data ? <Empty title={!enabled ? t('任务采集已停用', 'Schedule collection disabled') : error ? t('尚未取得调度数据', 'Schedule data unavailable') : t('正在读取调度配置', 'Reading schedule configuration')}>{!enabled ? t('尚无快照。可在数据来源中开启采集；真实任务继续运行。', 'No snapshot yet. Enable collection in Data sources; actual tasks keep running.') : error ? t('请查看上方错误信息并重试。', 'Review the error above and retry.') : t('首次查询需要读取系统与用户任务。', 'The first query reads system and user tasks.')}</Empty> : filtered.length ? <ScheduleTable jobs={filtered} selectedId={open && selected ? selectedId : null} onSelect={selectJob} memory={memory.list} /> : <Empty title={t('没有匹配的任务', 'No matching tasks')}>{t('调整任务类型、范围、状态或搜索词。', 'Adjust the task type, scope, status or search.')}</Empty>}
     </section>
-    <aside ref={drawerRef} id="schedule-task-details" data-job-id={selectedId} data-job-identity={identity} className="schedule-drawer" data-open={open} data-motion-paused={documentHidden || isHeadlessDesktop()} inert={!open} aria-hidden={!open} aria-labelledby="schedule-drawer-title" role="dialog" aria-modal="false">
+    <aside ref={drawerRef} id="schedule-task-details" data-job-id={selectedId} data-job-identity={identity} className="schedule-drawer" data-open={open} data-motion-paused={documentHidden || nativeHidden} inert={!open} aria-hidden={!open} aria-labelledby="schedule-drawer-title" role="dialog" aria-modal="false">
       <header className="schedule-drawer-header">
         <h2 id="schedule-drawer-title">{t('任务详情', 'Task details')}</h2>
         <button ref={closeRef} className="icon-button" aria-label={t('关闭任务详情', 'Close task details')} title={t('关闭任务详情 (Esc)', 'Close task details (Esc)')} onClick={closeDetails}><CircleX trigger="none" size={18} aria-hidden="true" /></button>

@@ -13,6 +13,7 @@ html[data-liquid-glass='active'] .topbar,
 html[data-liquid-glass='active'] .tray-view {
   background: color-mix(in srgb, var(--ground) var(--glass-solid-percent), transparent);
 }
+html[data-liquid-glass='active'] .tray-top { background: transparent; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html[data-liquid-glass='active'] .sidebar { background: var(--sidebar); }
   html[data-liquid-glass='active'] .topbar,

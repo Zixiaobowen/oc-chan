@@ -49,7 +49,7 @@ function PluginRow({ item }: { item: MarketplaceItem }) {
   return <article ref={row} className="market-row" data-plugin-id={item.manifest.id} aria-labelledby={`plugin-${item.manifest.id}`}>
     <Server trigger="none" className="market-plugin-icon" size={26} aria-hidden="true" />
     <div className="market-plugin-content">
-      <div className="market-title"><h2 tabIndex={-1} id={`plugin-${item.manifest.id}`}>{name}</h2><span className="market-state" role="status">{item.installed ? item.error ? t('安装异常', 'Installation error') : item.updateAvailable ? t('可更新', 'Update available') : t('已安装', 'Installed') : t('未安装', 'Not installed')}</span></div>
+      <div className="market-title"><h2 tabIndex={-1} id={`plugin-${item.manifest.id}`}>{name}</h2><span className="market-state" data-state={item.error ? 'error' : item.updateAvailable ? 'update' : item.installed ? 'installed' : 'available'} role="status">{item.installed ? item.error ? t('安装异常', 'Installation error') : item.updateAvailable ? t('可更新', 'Update available') : t('已安装', 'Installed') : t('未安装', 'Not installed')}</span></div>
       <p>{description}</p>
       <dl className="market-metadata">
         <div><dt>{t('发布者', 'Publisher')}</dt><dd>{item.manifest.publisher}</dd></div>

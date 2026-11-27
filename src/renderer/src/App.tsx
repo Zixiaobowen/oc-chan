@@ -32,7 +32,7 @@ import { PluginPage, PluginSlot, useRendererPlugins, type RendererContext } from
 import MarketplaceView, { type MarketplaceViewState } from './MarketplaceView'
 import { useSystemPlugin } from './marketplace'
 import SystemPluginNotice from './SystemPluginNotice'
-import { isDesktopDocumentVisible, scheduleDesktopUpdate } from './desktop-visibility'
+import { isDesktopDocumentVisible, isHeadlessDesktop, scheduleDesktopUpdate } from './desktop-visibility'
 import PluginNavigation from './PluginNavigation'
 
 const initial = createEmptySnapshot()
@@ -92,6 +92,7 @@ export default function App() {
   }, [])
   const [compactNavigation, setCompactNavigation] = useState(() => window.matchMedia('(max-width: 760px)').matches)
   const navigation = useRef<HTMLElement>(null)
+  const topbar = useRef<HTMLElement>(null)
   const navigationToggle = useRef<HTMLButtonElement>(null)
   const navigationFocus = useRef<HTMLElement | null>(null)
   const sidebarToggle = useRef<HTMLButtonElement>(null)
@@ -158,6 +159,7 @@ export default function App() {
     finally { setPinBusy(false) }
   }
   const [hiddenAt, setHiddenAt] = useState<number | null>(() => isDesktopDocumentVisible() ? null : Date.now())
+  const [nativeHidden, setNativeHidden] = useState(() => isHeadlessDesktop() || document.hidden)
   const visible = hiddenAt === null
   const frozenAt = pausedAt ?? hiddenAt
   const focusUpdates = useRef(false)
@@ -182,6 +184,25 @@ export default function App() {
       : navigation.current?.contains(previous) ? previous
       : navigation.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')
     next?.focus({ preventScroll: true })
+  }, [compactNavigation])
+  useLayoutEffect(() => {
+    const header = topbar.current, sidebar = navigation.current
+    if (!header) return
+    // Enlarged text can wrap chrome; align the drawer and popover to its actual bounds.
+    const align = () => {
+      const bounds = header.getBoundingClientRect()
+      header.parentElement?.style.setProperty('--topbar-actual-height', `${bounds.height}px`)
+      if (compactNavigation) sidebar?.style.setProperty('--navigation-top', `${bounds.bottom + 8}px`)
+      else sidebar?.style.removeProperty('--navigation-top')
+    }
+    align()
+    const observer = new ResizeObserver(align)
+    observer.observe(header)
+    return () => {
+      observer.disconnect()
+      header.parentElement?.style.removeProperty('--topbar-actual-height')
+      sidebar?.style.removeProperty('--navigation-top')
+    }
   }, [compactNavigation])
 
   function navigate(next: AppPage) {
@@ -246,7 +267,10 @@ export default function App() {
     setScheduleView(view => reconcileScheduleView(view, snapshot.schedules.data))
   }, [snapshot.schedules.data, scheduleView.selectedId, scheduleView.identity])
   useEffect(() => {
-    const updateVisibility = () => setHiddenAt(at => isDesktopDocumentVisible() ? null : at ?? Date.now())
+    const updateVisibility = () => {
+      setHiddenAt(at => isDesktopDocumentVisible() ? null : at ?? Date.now())
+      setNativeHidden(isHeadlessDesktop() || document.hidden)
+    }
     document.addEventListener('visibilitychange', updateVisibility)
     return () => document.removeEventListener('visibilitychange', updateVisibility)
   }, [])
@@ -329,7 +353,7 @@ export default function App() {
   }
   const sidebarLabel = sidebarCollapsed ? t('显示侧栏', 'Show sidebar') : t('隐藏侧栏', 'Hide sidebar')
   const liveLabel = paused ? t('显示已暂停', 'Display paused') : samplingError ? t('更新异常', 'Update failed') : collectionDisabled ? t('采集已停用', 'Collection disabled') : partiallyDisabled ? t('部分采集已停用', 'Some collection disabled') : t('实时显示已开启', 'Live display enabled')
-  return <div className="app-shell" data-compact-navigation={compactNavigation} data-sidebar-collapsed={sidebarHidden} data-agent-collection={plugins.agents} data-agent-evidence={agentEvidenceCurrent ? 'current' : 'stale'} data-agent-motion={agentMotion ? 'running' : 'paused'} data-display-live={!paused && visible}>
+  return <div className="app-shell" data-compact-navigation={compactNavigation} data-sidebar-collapsed={sidebarHidden} data-agent-collection={plugins.agents} data-agent-evidence={agentEvidenceCurrent ? 'current' : 'stale'} data-agent-motion={agentMotion ? 'running' : 'paused'} data-display-live={!paused && visible} data-motion-ready={!paused && visible && !nativeHidden}>
     <div className="window-drag" />
     {!compactNavigation && <button ref={sidebarToggle} type="button" className="sidebar-toggle" aria-controls="main-navigation" aria-expanded={!sidebarCollapsed}
       aria-label={sidebarLabel} title={`${sidebarLabel} (⌃⌘S)`} onClick={() => toggleSidebar()}>
@@ -347,7 +371,7 @@ export default function App() {
       </div>
     </aside>
     <SidebarResizeHandle inactive={compactNavigation || sidebarHidden} onCollapse={() => toggleSidebar(true)} />
-    <div className="workspace"><header className="topbar"><button ref={navigationToggle} className="navigation-toggle" popoverTarget="main-navigation" aria-label={t('主导航', 'Main navigation')} title={t('主导航', 'Main navigation')}><MenuIcon trigger="none" size={20} aria-hidden="true" /></button>
+    <div className="workspace"><header ref={topbar} className="topbar"><button ref={navigationToggle} className="navigation-toggle" popoverTarget="main-navigation" aria-label={t('主导航', 'Main navigation')} title={t('主导航', 'Main navigation')}><MenuIcon trigger="none" size={20} aria-hidden="true" /></button>
       {sidebarHidden ? <nav ref={topbarTabs} className="topbar-tabs" aria-label={t('主导航', 'Main navigation')}>{mainPages.map(item => <button key={item.id} type="button" className={page === item.id ? 'selected' : undefined} onClick={() => navigate(item.id)} aria-current={page === item.id ? 'page' : undefined} aria-label={pageCounts[item.id] === undefined ? item.label : `${item.label} (${pageCounts[item.id]})`} title={item.label}><item.icon trigger="none" size={16} aria-hidden="true" /><span>{item.label}</span>{pageCounts[item.id] !== undefined && <small aria-hidden="true">{pageCounts[item.id]}</small>}</button>)}</nav>
         : <div className="breadcrumb">{t('工作台', 'Workspace')}<ChevronRight trigger="none" size={14} />{selectedPlugin && <><span>{t('插件', 'Plugins')}</span><ChevronRight trigger="none" size={14} /></>}<span>{currentPage.label}</span></div>}
       <div className="topbar-end"><div className={`live-state ${paused || samplingError || collectionDisabled || partiallyDisabled ? 'paused' : ''}`} aria-label={liveLabel} title={liveLabel}><span className="status-dot" /><span className="live-state-label">{liveLabel}</span></div>

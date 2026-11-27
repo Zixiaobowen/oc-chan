@@ -15,7 +15,7 @@ import './tray.css'
 import type { NavigationTarget } from '../../shared/navigation'
 import { useSystemPlugin } from './marketplace'
 import SystemPluginNotice from './SystemPluginNotice'
-import { isDesktopDocumentVisible } from './desktop-visibility'
+import { isDesktopDocumentVisible, isHeadlessDesktop } from './desktop-visibility'
 import { CollectionStatus } from './components'
 
 const panelStorageKey = 'oc-chan.tray-panels'
@@ -30,6 +30,7 @@ export default function TrayView() {
   const snapshot = systemInstalled === true ? storedSnapshot : { ...storedSnapshot, system: initial.system }
   const [selection, setSelection] = useState(() => parseTraySelection(null))
   const [visible, setVisible] = useState(isDesktopDocumentVisible)
+  const motionReady = visible && !isHeadlessDesktop() && !document.hidden
   const [error, setError] = useState<string | null>(null)
   const [preferenceError, setPreferenceError] = useState<string | null>(null)
   useEffect(() => {
@@ -83,7 +84,7 @@ export default function TrayView() {
   }
   const context: RendererContext = { snapshot, plugins, paused: false, visible,
     navigate: page => { void openMain({ kind: 'page', page }) }, openTarget: target => { void openMain(target) } }
-  return <main className="tray-view">
+  return <main className="tray-view" data-display-live={visible} data-motion-ready={motionReady}>
     <div className="tray-top">
       <header className="tray-heading"><Activity trigger="none" size={23} /><div><h1>OC Chan</h1><PluginSlot contributions={renderer.contributions} slot="TrayHeading" context={context} /></div>{settings.preventSleep && <Coffee trigger="none" size={18} title={t('防止休眠已开启', 'Prevent sleep enabled')} />}</header>
     </div>

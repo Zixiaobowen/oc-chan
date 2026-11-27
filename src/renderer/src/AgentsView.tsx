@@ -228,13 +228,13 @@ export default memo(function AgentsView({ data, enabled, error, pausedAt, intent
             <div><dt>{t('运行状态', 'Status')}</dt><dd><Badge state={selected.state} /></dd></div>
             <AgentStateReason agent={selected} onSource={onSource} />
             <div className="span-2"><dt>{t('近期调用', 'Recent calls')}</dt><dd>{selected.activity ? <><AgentActivity agent={selected} /><small className="agent-activity-explanation">{t(`观察于 ${time(selected.activity.observedAt, language)}；仅表示近 6 秒收到事件，不代表仍在执行。`, `Observed at ${time(selected.activity.observedAt, language)}; an event arrived within the last 6 seconds, which does not indicate ongoing execution.`)}</small></> : t('近 6 秒未观察到调用事件', 'No call events observed in the last 6 seconds')}</dd></div>
-            <div><dt>{t('进程', 'Process')}</dt><dd className="mono">{selected.pid}</dd></div>
+            <div><dt>{t('进程', 'Process')}</dt><dd className="mono agent-detail-code">{selected.pid}</dd></div>
             <div><dt>{t('运行时', 'Runtime')}</dt><dd>{selected.runtime}</dd></div>
             <div><dt>CPU</dt><dd className="mono">{selected.cpuPercent === undefined ? '—' : `${selected.cpuPercent.toFixed(1)}%`}</dd></div>
             <div><dt>{t('内存', 'Memory')}</dt><dd className="mono">{bytes(selected.memoryBytes)}</dd></div>
             <div className="span-2"><dt>{t('父 Agent', 'Parent agent')}</dt><dd>{parent ? `${parent.name} · PID ${parent.pid}` : selected.parentId ? t(`${selected.parentId}（当前采样不可见）`, `${selected.parentId} (not in the current sample)`) : selected.kind === 'subagent' ? t('来源未提供父 Agent', 'Source did not provide a parent agent') : t('无已确认的父 Agent', 'No confirmed parent agent')}</dd></div>
             <div className="span-2"><dt>{t('模型', 'Model')}</dt><dd>{selected.model || t('来源未提供', 'Not provided by source')}</dd></div>
-            <div className="span-2"><dt>{t('工作目录', 'Working directory')}</dt><dd className="mono">{selected.cwd || t('来源未提供', 'Not provided by source')}</dd></div>
+            <div className="span-2"><dt>{t('工作目录', 'Working directory')}</dt><dd className="mono agent-detail-code">{selected.cwd || t('来源未提供', 'Not provided by source')}</dd></div>
             <div className="span-2"><dt>{t('来源', 'Source')}</dt><dd>{selected.source}</dd></div>
           </dl> : <p className="muted">{t('当前采样中该 Agent 已不存在或身份已变化。详情保持打开，可查看最新画布及采集状态。', 'This agent is missing from the current sample or its identity has changed. Details remain open while you review the latest canvas and collection status.')}</p>}
         </section>}

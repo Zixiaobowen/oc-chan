@@ -294,42 +294,44 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
     </div>}
     {snapshot.events.error && <p className="event-collection-error">{t('事件采集异常：', 'Event collection error: ')}{snapshot.events.error} {t('列表读取与后台采集分别报告；可在数据来源页查看并重试采集。', 'List reads and background collection are reported separately; inspect and retry collection in Sources.')}</p>}
 
-    <div className="event-results-heading">
-      <div>
-        <h2>{t('本地事件记录', 'Local event records')}</h2>
-        <p className="event-counts">{page ? t(`本页 ${page.entries.length} 条 · 第 ${view.pageNumber} 页 · 全库保留 ${page.retention.count.toLocaleString(language)} 条（读取时）`, `${page.entries.length} on this page · Page ${view.pageNumber} · ${page.retention.count.toLocaleString(language)} retained in the database at read time`) : t('本页尚未读取 · 全库数量见保留信息', 'Page not yet read · Database count is in retention details')}</p>
+    <div className="event-results">
+      <div className="event-results-heading">
+        <div>
+          <h2>{t('本地事件记录', 'Local event records')}</h2>
+          <p className="event-counts">{page ? t(`本页 ${page.entries.length} 条 · 第 ${view.pageNumber} 页 · 全库保留 ${page.retention.count.toLocaleString(language)} 条（读取时）`, `${page.entries.length} on this page · Page ${view.pageNumber} · ${page.retention.count.toLocaleString(language)} retained in the database at read time`) : t('本页尚未读取 · 全库数量见保留信息', 'Page not yet read · Database count is in retention details')}</p>
+        </div>
+        <div className="event-list-actions">
+          <button type="button" className="button secondary" data-event-action="refresh" aria-disabled={unavailable} onClick={() => {
+            if (!unavailable) requestPage({ query: view.query, filters: view.applied, history: view.history, pageNumber: view.pageNumber, reason: 'refresh' })
+          }}><Sync trigger="none" size={14} aria-hidden="true" />{t('刷新本页', 'Refresh page')}</button>
+          <button type="button" className="button secondary" data-event-action="latest" aria-disabled={unavailable} onClick={() => { if (!unavailable) apply(view.applied, 'latest') }}>{t('查看最新', 'View latest')}</button>
+        </div>
       </div>
-      <div className="event-list-actions">
-        <button type="button" className="button secondary" data-event-action="refresh" aria-disabled={unavailable} onClick={() => {
-          if (!unavailable) requestPage({ query: view.query, filters: view.applied, history: view.history, pageNumber: view.pageNumber, reason: 'refresh' })
-        }}><Sync trigger="none" size={14} aria-hidden="true" />{t('刷新本页', 'Refresh page')}</button>
-        <button type="button" className="button secondary" data-event-action="latest" aria-disabled={unavailable} onClick={() => { if (!unavailable) apply(view.applied, 'latest') }}>{t('查看最新', 'View latest')}</button>
-      </div>
+      {page && <p className="event-applied">{t('当前列表条件：', 'Current list filters: ')}{filterDescription(view.applied, view.query)}<br />{t('读取于', 'Read at')} {timestamp(view.readAt)}{!canRead || phase !== 'ready' ? t(' · 保留数据', ' · Retained data') : ''}</p>}
+      {removedSinceRead && <p className="event-retention-warning">{t('读取后已有记录被保留策略清理。当前页是读取时的数据；刷新本页会重新核对，可能出现空页。', 'Retention has removed records since this page was read. This page reflects that earlier read; refreshing rechecks it and may return an empty page.')}</p>}
+      {page && !page.entries.length && <div className="event-empty">
+        <h3>{page.retention.count === 0 ? t('尚无保留事件', 'No retained events') : view.query.before !== undefined ? t('这一页已没有记录', 'No records remain on this page') : t('没有匹配的事件', 'No matching events')}</h3>
+        <p>{page.retention.count === 0 ? t('当前本地库中没有保留记录；这不代表过去没有异常。首次观察建立基线，停用与覆盖断档期间可能没有记录。', 'The local database has no retained records; this does not prove there were no past failures. Initial observation establishes a baseline, and disabled collection or coverage gaps can leave records missing.') : view.query.before !== undefined ? t('记录可能已被保留策略清理。可返回上一页或查看最新，当前筛选仍保留。', 'Retention may have removed these records. Return to the previous page or view latest; the applied filters are retained.') : t('全库仍有记录，但不符合当前来源、类型或发现时间。可修改筛选后应用，或清除筛选。', 'The database contains records outside these source, type, or discovery-time filters. Apply different filters or clear them.')}</p>
+      </div>}
+      {page && page.entries.length > 0 && <ol className="event-list" aria-label={t('当前页事件', 'Events on this page')}>
+        {page.entries.map(entry => <li key={entry.id} data-event-id={entry.id} data-event-type={entry.type}>
+          <div className="event-row-heading"><h3 data-event-type={entry.type}>{t(...typeLabels[entry.type])}</h3><span className="event-id">{t('事件 ID', 'Event ID')}: {entry.id}</span></div>
+          <EventIdentity entry={entry} snapshot={snapshot} onNavigate={onNavigate} />
+          <dl className="event-metadata">
+            <div><dt>{t('来源 ID', 'Source ID')}</dt><dd className="event-id">{entry.sourceId}</dd></div>
+            <div><dt>{t('结果代码', 'Result code')}</dt><dd className="event-id">{entry.resultCode || t('未记录', 'Not recorded')}</dd></div>
+            <div><dt>{t('发生时间', 'Occurred')}</dt><dd>{timestamp(entry.occurredAt)}</dd></div>
+            <div><dt>{t('发现时间', 'Discovered')}</dt><dd>{timestamp(entry.observedAt)}</dd></div>
+          </dl>
+        </li>)}
+      </ol>}
+      <nav className="event-pagination" aria-label={t('事件分页', 'Event pages')}>
+        <button type="button" className="button secondary" data-event-action="previous" aria-disabled={unavailable || !view.history.length} onClick={() => { if (!unavailable) previousPage() }}><ChevronLeft trigger="none" size={15} aria-hidden="true" />{t('上一页', 'Previous')}</button>
+        <span>{t(`每页最多 ${EVENT_PAGE_SIZE} 条`, `Up to ${EVENT_PAGE_SIZE} per page`)}</span>
+        <button type="button" className="button secondary" data-event-action="next" aria-disabled={unavailable || !page || page.next === null} onClick={() => { if (!unavailable) nextPage() }}>{t('下一页', 'Next')}<ChevronRight trigger="none" size={15} aria-hidden="true" /></button>
+      </nav>
+      {view.pageNumber > view.history.length + 1 && <p className="event-history-limit">{t(`只保留最近 ${MAX_CURSOR_HISTORY} 个返回游标；更早的页面请用“查看最新”重新进入。`, `Only the last ${MAX_CURSOR_HISTORY} return cursors are retained; use “View latest” to revisit earlier pages.`)}</p>}
     </div>
-    {page && <p className="event-applied">{t('当前列表条件：', 'Current list filters: ')}{filterDescription(view.applied, view.query)}<br />{t('读取于', 'Read at')} {timestamp(view.readAt)}{!canRead || phase !== 'ready' ? t(' · 保留数据', ' · Retained data') : ''}</p>}
-    {removedSinceRead && <p className="event-retention-warning">{t('读取后已有记录被保留策略清理。当前页是读取时的数据；刷新本页会重新核对，可能出现空页。', 'Retention has removed records since this page was read. This page reflects that earlier read; refreshing rechecks it and may return an empty page.')}</p>}
-    {page && !page.entries.length && <div className="event-empty">
-      <h3>{page.retention.count === 0 ? t('尚无保留事件', 'No retained events') : view.query.before !== undefined ? t('这一页已没有记录', 'No records remain on this page') : t('没有匹配的事件', 'No matching events')}</h3>
-      <p>{page.retention.count === 0 ? t('当前本地库中没有保留记录；这不代表过去没有异常。首次观察建立基线，停用与覆盖断档期间可能没有记录。', 'The local database has no retained records; this does not prove there were no past failures. Initial observation establishes a baseline, and disabled collection or coverage gaps can leave records missing.') : view.query.before !== undefined ? t('记录可能已被保留策略清理。可返回上一页或查看最新，当前筛选仍保留。', 'Retention may have removed these records. Return to the previous page or view latest; the applied filters are retained.') : t('全库仍有记录，但不符合当前来源、类型或发现时间。可修改筛选后应用，或清除筛选。', 'The database contains records outside these source, type, or discovery-time filters. Apply different filters or clear them.')}</p>
-    </div>}
-    {page && page.entries.length > 0 && <ol className="event-list" aria-label={t('当前页事件', 'Events on this page')}>
-      {page.entries.map(entry => <li key={entry.id} data-event-id={entry.id}>
-        <div className="event-row-heading"><h3 data-event-type={entry.type}>{t(...typeLabels[entry.type])}</h3><span className="event-id">{t('事件 ID', 'Event ID')}: {entry.id}</span></div>
-        <EventIdentity entry={entry} snapshot={snapshot} onNavigate={onNavigate} />
-        <dl className="event-metadata">
-          <div><dt>{t('来源 ID', 'Source ID')}</dt><dd className="event-id">{entry.sourceId}</dd></div>
-          <div><dt>{t('结果代码', 'Result code')}</dt><dd className="event-id">{entry.resultCode || t('未记录', 'Not recorded')}</dd></div>
-          <div><dt>{t('发生时间', 'Occurred')}</dt><dd>{timestamp(entry.occurredAt)}</dd></div>
-          <div><dt>{t('发现时间', 'Discovered')}</dt><dd>{timestamp(entry.observedAt)}</dd></div>
-        </dl>
-      </li>)}
-    </ol>}
-    <nav className="event-pagination" aria-label={t('事件分页', 'Event pages')}>
-      <button type="button" className="button secondary" data-event-action="previous" aria-disabled={unavailable || !view.history.length} onClick={() => { if (!unavailable) previousPage() }}><ChevronLeft trigger="none" size={15} aria-hidden="true" />{t('上一页', 'Previous')}</button>
-      <span>{t(`每页最多 ${EVENT_PAGE_SIZE} 条`, `Up to ${EVENT_PAGE_SIZE} per page`)}</span>
-      <button type="button" className="button secondary" data-event-action="next" aria-disabled={unavailable || !page || page.next === null} onClick={() => { if (!unavailable) nextPage() }}>{t('下一页', 'Next')}<ChevronRight trigger="none" size={15} aria-hidden="true" /></button>
-    </nav>
-    {view.pageNumber > view.history.length + 1 && <p className="event-history-limit">{t(`只保留最近 ${MAX_CURSOR_HISTORY} 个返回游标；更早的页面请用“查看最新”重新进入。`, `Only the last ${MAX_CURSOR_HISTORY} return cursors are retained; use “View latest” to revisit earlier pages.`)}</p>}
 
     <details className="event-coverage" open={view.coverageOpen} onToggle={event => {
       const coverageOpen = event.currentTarget.open
