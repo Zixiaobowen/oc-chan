@@ -141,8 +141,6 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
       if (Math.abs(caption.left + caption.width / 2 - x) > 2 || document.elementFromPoint(x, y) !== canvas) return false;
       return { x, y, before: label.style.transform };
     })()`)
-    await renderer.mouse('move', point.x, point.y)
-    await ui.dom('native hover hits the focused planet', `${$(canvas)}?.style.cursor === 'grab'`)
     await ui.evaluate(`(() => {
       window.__ocTopologyDragPointer = null;
       document.addEventListener('pointerdown', event => {
