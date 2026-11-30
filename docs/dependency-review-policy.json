@@ -1,7 +1,7 @@
 {
   "schema": 2,
-  "lockSha256": "a5cafd92e256576d2e02cd58afb848e0feb970b6aaa48733c54613a1e12bce70",
-  "cargoLockSha256": "7775ab2d81f5c5b7f5aa21fa39f9b071fc9e3efb9ae403f8b140315c46b9bdbe",
+  "lockSha256": "74d7509136d4d55d759eb241c8a262b792001762237796cea92606ca7185cf59",
+  "cargoLockSha256": "2783791f4c6f5423b0c88149c84fb9c0c521ffe4c31d5d3b7b7d16d49cab908c",
   "allowedLicenses": [
     "Apache-2.0",
     "Apache-2.0 OR MIT",

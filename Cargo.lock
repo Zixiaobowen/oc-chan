@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "oc-chan"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "oc-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "oc-installer"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "semver",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "oc-plugin-sdk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -2487,7 +2487,7 @@ dependencies = [
 
 [[package]]
 name = "oc-system-monitor"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oc-plugin-sdk",
  "serde",

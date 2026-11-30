@@ -128,9 +128,11 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
     const child = fixtures.find(item => item.kind === 'subagent' && item.name && item.parentId)
     assert.ok(child, 'fixture must provide a draggable child')
     await chooseAgent(child.id)
-    await ui.click(`Array.from(document.querySelectorAll('.topology-3d-controls button')).find(button => ['聚焦选中 Agent','Focus selected agent'].includes(button.textContent))`)
     const label = `.topology-3d-label[data-id=${JSON.stringify(child.id)}]:not([hidden])`
     const canvas = '.topology-3d-webgl'
+    // The agent picker already centers the camera. Bring that center into the
+    // viewport after selection has scrolled the inspector into view.
+    await ui.evaluate(`${$(canvas)}.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})`)
     const point = await ui.dom('focused fixture planet is rendered at the unobstructed canvas center', `(() => {
       const canvas = ${$(canvas)}, label = ${$(label)};
       if (!canvas || !label) return false;
@@ -139,23 +141,34 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
       if (Math.abs(caption.left + caption.width / 2 - x) > 2 || document.elementFromPoint(x, y) !== canvas) return false;
       return { x, y, before: label.style.transform };
     })()`)
+    await renderer.mouse('move', point.x, point.y)
+    await ui.dom('native hover hits the focused planet', `${$(canvas)}?.style.cursor === 'grab'`)
     await ui.evaluate(`(() => {
       window.__ocTopologyDragPointer = null;
       document.addEventListener('pointerdown', event => {
-        window.__ocTopologyDragPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, target: event.target?.tagName };
+        window.__ocTopologyDragPointer = {
+          id: event.pointerId, x: event.clientX, y: event.clientY, target: event.target?.tagName,
+          className: typeof event.target?.className === 'string' ? event.target.className : '', trusted: event.isTrusted,
+        };
       }, { capture: true, once: true });
       return true;
     })()`)
     await renderer.mouse('down', point.x, point.y)
     let moved
     try {
-      await ui.dom('the fixture planet captures the native pointer', `window.__ocTopologyDragPointer && ${$(canvas)}?.hasPointerCapture(window.__ocTopologyDragPointer.id)`)
+      await ui.dom('the fixture planet captures the native pointer', `(() => {
+        const pointer = window.__ocTopologyDragPointer;
+        return pointer?.trusted && pointer.target === 'CANVAS' &&
+          Math.abs(pointer.x - ${point.x}) <= 1 && Math.abs(pointer.y - ${point.y}) <= 1 &&
+          ${$(canvas)}?.hasPointerCapture(pointer.id);
+      })()`)
       await renderer.mouse('drag', point.x + 40, point.y + 20)
       moved = await ui.dom('drag moves the real fixture planet', `${$(label)}?.style.transform !== ${JSON.stringify(point.before)} && ${$(label)}?.style.transform`)
     } finally {
       await renderer.mouse('up', point.x + 40, point.y + 20)
-      record('galaxy-drag-pointer', await ui.evaluate('window.__ocTopologyDragPointer'))
+      record('galaxy-drag-pointer', { requested: { x: point.x, y: point.y }, observed: await ui.evaluate('window.__ocTopologyDragPointer') })
     }
+    await ui.dom('releasing the native pointer ends capture', `${$(canvas)}?.hasPointerCapture(window.__ocTopologyDragPointer.id) === false`)
     await ui.click($('.agent-search input'))
     await renderer.text(child.name)
     await ui.dom('filter retains the dragged fixture planet', `${$('.agent-search input')}?.value === ${JSON.stringify(child.name)} && !!${$(label)} && ${$(agentPicker)}.options.length < ${agents.length + 1}`)
