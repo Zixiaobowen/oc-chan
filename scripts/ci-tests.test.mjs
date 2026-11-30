@@ -5,7 +5,7 @@ import { existsSync, globSync, mkdirSync, mkdtempSync, renameSync, rmSync, write
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { changedFiles, changeRange, selectTests, suites, validateTestCoverage, rustCommands, runRustTests } from './ci-tests.mjs'
+import { changedFiles, changeRange, parseChangedFiles, selectTests, suites, validateTestCoverage, rustCommands, runRustTests } from './ci-tests.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const allTests = Object.values(suites).flat().sort()
@@ -26,6 +26,12 @@ test('version management and release notes validate publication without selectin
     assert.deepEqual(plan.tests, union('versioning', 'updates'))
     assert.deepEqual(plan.rust, [])
   }
+})
+
+test('shared release configuration selects versioning, publication, and packaging checks', () => {
+  const plan = selectTests(['scripts/release-config.mjs'])
+  assert.deepEqual(plan.tests, union('versioning', 'updates', 'packaging'))
+  assert.deepEqual(plan.rust, [])
 })
 
 test('renderer smoke follows executable and UI changes, while documentation and unit-test-only edits stay targeted', () => {
@@ -181,6 +187,22 @@ test('host prerequisites fail closed and release their directory on success, non
   }
 })
 
+test('graph CLI, behavior catalog and project skill select the graph contract tests', () => {
+  for (const file of ['scripts/graph-engineering.mjs', 'scripts/graph-engineering/behaviors.json', 'scripts/check-local-apps.mjs', '.agents/skills/oc-chan-graph-engineering/SKILL.md']) {
+    assert.deepEqual(selectTests([file]).tests, suites.graph)
+    assert.equal(selectTests([file]).rendererSmoke, false)
+  }
+})
+
+test('NUL delimited status pairs keep spaces, type changes and explicit deletions', () => {
+  assert.deepEqual(parseChangedFiles('D\0old name\0A\0new name\0T\0type\0M\0edit\0'), {
+    files: ['old name', 'new name', 'type', 'edit'], removed: ['old name'],
+  })
+  for (const invalid of ['M\0', 'D\0unterminated', 'A\0\0', 'R100\0old\0new\0', 'U\0conflict\0']) {
+    assert.throws(() => parseChangedFiles(invalid))
+  }
+})
+
 test('commit diff reports both sides of a rename and preserves spaces without shell parsing', t => {
   const directory = temporary(t)
   const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -195,6 +217,8 @@ test('commit diff reports both sides of a rename and preserves spaces without sh
   renameSync(path.join(directory, 'docs/old name.md'), path.join(directory, 'docs/new name.md'))
   git('add', '--', 'docs/old name.md', 'docs/new name.md')
   git('commit', '--quiet', '-m', 'fixture rename')
+  writeFileSync(path.join(directory, 'docs/new name.md'), 'uncommitted edit\n')
+  writeFileSync(path.join(directory, 'docs/worktree only.md'), 'untracked\n')
   const changes = changedFiles(base, directory)
   assert.deepEqual(changes.files, ['docs/new name.md', 'docs/old name.md'])
   assert.deepEqual(changes.removed, ['docs/old name.md'])

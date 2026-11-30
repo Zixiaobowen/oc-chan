@@ -12,11 +12,15 @@ function requireThat(condition, message) { if (!condition) throw new Error(messa
 function command(file, args) {
   return execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 1024 * 1024 }).trim()
 }
-export async function installationJson(filename, maximum = 8 * 1024 * 1024) {
-  const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW)
+export async function installationJson(filename, maximum = 8 * 1024 * 1024, { privateEntry } = {}) {
+  const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
     requireThat(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= maximum, 'Installation metadata must be a bounded regular file')
+    if (privateEntry) {
+      requireThat(info.uid === process.getuid() && (info.mode & 0o777) === 0o600, 'Installation metadata must be a private owned regular file')
+      requireThat(info.dev === privateEntry.dev && info.ino === privateEntry.ino, 'Installation metadata identity changed before reading')
+    }
     const bytes = Buffer.alloc(info.size + 1)
     let offset = 0
     while (offset < bytes.length) {

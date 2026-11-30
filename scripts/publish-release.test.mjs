@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, truncate, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
-import { publishRelease } from './publish-release.mjs'
+import { inspectReleasePublication, publishRelease } from './publish-release.mjs'
 import { publicationInfo, releaseRepository } from './release-config.mjs'
 import { prepareRelease } from './prepare-release.mjs'
 import { appcast, publicKey } from './sparkle-test-fixture.mjs'
@@ -27,6 +27,7 @@ const response = (status, data) => ({
 function github(options = {}) {
   const releases = new Map()
   const tags = new Map((options.tags ?? []).map(tag => [tag, { type: 'commit', sha: defaultCommit }]))
+  const annotatedTags = new Map()
   const events = []
   let nextId = 1
   let latestId = null
@@ -40,9 +41,10 @@ function github(options = {}) {
     return release
   }
   if (options.latest) seed(options.latest, { latest: true })
-  const state = { releases, tags, events, seed, get latest() { return [...releases.values()].find(release => release.id === latestId) ?? null } }
+  const state = { releases, tags, annotatedTags, events, seed, get latest() { return [...releases.values()].find(release => release.id === latestId) ?? null } }
   state.run = (command, args, config) => {
     assert.equal(command, 'gh')
+    assert.equal(config.env.GH_HOST, 'github.com')
     assert.equal(config.env.GH_REPO, releaseRepository)
     assert.equal(config.env.GH_TOKEN, fixtureToken)
     assert.ok(config.maxBuffer <= 1024 * 1024)
@@ -50,7 +52,10 @@ function github(options = {}) {
     const [kind, action, tag] = args
     if (kind === 'api') {
       assert.ok(args.includes('--include'))
+      assert.equal(args[args.indexOf('--hostname') + 1], 'github.com')
       if (action === 'graphql') {
+        assert.ok(args.some(value => value.startsWith('query=query(')))
+        assert.ok(!args.includes('--method'))
         const name = args.find(value => value.startsWith('tag='))?.slice(4)
         events.push(`QUERY release ${name}`)
         releaseQueries += 1
@@ -59,9 +64,11 @@ function github(options = {}) {
         const release = releases.get(name)
         return response(200, { data: { repository: { release: release ? { databaseId: release.id, tagName: release.tag_name, isDraft: release.draft, isPrerelease: release.prerelease } : null } } })
       }
+      assert.equal(args[args.indexOf('--method') + 1], 'GET')
+      assert.ok(action.startsWith(`repos/${releaseRepository}`))
       const path = action.replace(`repos/${releaseRepository}`, '')
       events.push(`GET ${path}`)
-      if (path === '') return response(200, { private: options.private ?? false })
+      if (path === '') return response(200, { full_name: options.repositoryName ?? releaseRepository, private: options.private ?? false })
       if (path === '/releases/latest') {
         latestReads += 1
         const override = options.latestResponse?.(latestReads, state)
@@ -71,6 +78,10 @@ function github(options = {}) {
       if (path.startsWith('/git/ref/tags/')) {
         const name = decodeURIComponent(path.slice('/git/ref/tags/'.length))
         return tags.has(name) ? response(200, { ref: `refs/tags/${name}`, object: tags.get(name) }) : response(404, { message: 'Not Found' })
+      }
+      if (path.startsWith('/git/tags/')) {
+        const sha = path.slice('/git/tags/'.length)
+        return annotatedTags.has(sha) ? response(200, { sha, object: annotatedTags.get(sha) }) : response(404, { message: 'Not Found' })
       }
       const release = path.startsWith('/releases/tags/')
         ? releases.get(decodeURIComponent(path.slice('/releases/tags/'.length)))
@@ -157,7 +168,21 @@ async function fixture(t, version = '1.2.3', serverOptions = {}, previewEvent) {
   const notesFile = join(root, 'release-notes.md')
   await writeFile(notesFile, `# OC Chan ${version}\n\n修复更新检查；保留用户的设置。\n`)
   const options = { directory, version, tag: info.tag, notesFile, env, publicKey }
-  return { remote, options, info, sizes, digests, publish: () => publishRelease(options, remote.run) }
+  const inspect = async (overrides = {}) => {
+    const before = remote.events.length
+    const snapshot = () => structuredClone({ releases: [...remote.releases], tags: [...remote.tags], annotatedTags: [...remote.annotatedTags], latest: remote.latest })
+    const remoteBefore = snapshot()
+    try {
+      return await inspectReleasePublication({ directory, tag: info.tag, expectedCommit: info.commit ?? defaultCommit, env, publicKey, ...overrides }, (command, args, config) => {
+        assert.equal(args[0], 'api', 'inspection must only use read-only queries')
+        return remote.run(command, args, config)
+      })
+    } finally {
+      assert.deepEqual(snapshot(), remoteBefore)
+      assert.ok(remote.events.slice(before).every(isReadOnly))
+    }
+  }
+  return { remote, options, info, sizes, digests, inspect, publish: () => publishRelease(options, remote.run) }
 }
 
 test('stable publication preserves reviewed notes and explains Ed25519 versus Gatekeeper', async t => {
@@ -431,6 +456,14 @@ test('preview lost publication response retains actual public prerelease without
   assert.equal(release.prerelease, true)
   assert.equal(f.remote.latest.tag_name, 'v1.2.3')
   assert.deepEqual(f.remote.tags.get(f.info.tag), { type: 'commit', sha: previewEnv.GITHUB_SHA })
+  const report = await f.inspect()
+  assert.equal(report.status, 'public-verified')
+  assert.deepEqual(report.release, { id: release.id, tag: f.info.tag, draft: false, prerelease: true })
+  assert.equal(report.tagRef.commit, previewEnv.GITHUB_SHA)
+  assert.equal(report.latest.observed.tag, 'v1.2.3')
+  assert.equal(report.latest.candidateIsLatest, false)
+  assert.equal(report.appcast, null)
+  assert.equal(report.assets.length, 3)
 })
 
 for (const [version, latest, expected] of [
@@ -567,4 +600,125 @@ test('lost publication response retains the actual public release with a diagnos
   assert.equal(f.remote.releases.get(f.info.tag).draft, false)
   assert.equal(f.remote.latest.tag_name, f.info.tag)
   assert.equal(f.remote.events.filter(event => event === `edit ${f.info.tag}`).length, 1)
+  const report = await f.inspect()
+  assert.equal(report.status, 'public-verified')
+  assert.deepEqual(report.latest, { observed: { id: f.remote.latest.id, tag: f.info.tag, version: '2.0.0' }, candidateIsLatest: true, matchesPolicy: true })
+  assert.deepEqual(report.appcast, { localSignatureVerified: true, remoteAssetVerified: true })
+  assert.deepEqual(new Map(report.assets.map(asset => [asset.name, asset.observed.digest])), f.digests)
+})
+
+test('release inspection distinguishes absent, incomplete draft and failed query', async t => {
+  const f = await fixture(t, '1.2.3', { uploadFailure: true }, 'push')
+  const missing = await f.inspect()
+  assert.equal(missing.status, 'missing')
+  assert.equal(missing.release, null)
+  assert.equal(missing.tagRef.status, 'missing')
+  await assert.rejects(f.publish(), /uploading assets/)
+  const draft = await f.inspect()
+  assert.equal(draft.status, 'draft')
+  assert.equal(draft.release.draft, true)
+  assert.equal(draft.assets.filter(asset => asset.issues.includes('missing')).length, 2)
+  assert.equal(draft.latest, null)
+
+  const offline = await fixture(t, '1.2.3', { releaseQueryResponse: () => response(403, { message: 'Forbidden' }) }, 'push')
+  const failed = await offline.inspect()
+  assert.equal(failed.status, 'query-failed')
+  assert.equal(failed.stage, 'release-by-tag')
+  assert.match(failed.error, /HTTP 403/)
+
+  const published = await fixture(t, '1.2.3', { latestResponse: count => count === 4 ? response(503, { message: 'Unavailable' }) : undefined })
+  await published.publish()
+  const partial = await published.inspect()
+  assert.equal(partial.status, 'query-failed')
+  assert.equal(partial.stage, 'latest')
+  assert.equal(partial.tagRef.status, 'matched')
+  assert.equal(partial.appcast.remoteAssetVerified, true)
+  assert.equal(partial.latest, null)
+  assert.match(partial.error, /HTTP 503/)
+})
+
+test('release inspection peels annotated tag commits with bounded identity checks', async t => {
+  const f = await fixture(t)
+  await f.publish()
+  const tagObject = '2'.repeat(40), nested = '3'.repeat(40)
+  f.remote.tags.set(f.info.tag, { type: 'tag', sha: tagObject })
+  f.remote.annotatedTags.set(tagObject, { type: 'tag', sha: nested })
+  f.remote.annotatedTags.set(nested, { type: 'commit', sha: defaultCommit })
+  const verified = await f.inspect()
+  assert.equal(verified.status, 'public-verified')
+  assert.deepEqual(verified.tagRef.annotated, [tagObject, nested])
+  assert.equal(verified.tagRef.commit, defaultCommit)
+
+  const mismatch = await f.inspect({ expectedCommit: 'f'.repeat(40) })
+  assert.equal(mismatch.status, 'public-mismatch')
+  assert.equal(mismatch.tagRef.status, 'commit-mismatch')
+  f.remote.annotatedTags.set(nested, { type: 'tag', sha: tagObject })
+  const cycle = await f.inspect()
+  assert.equal(cycle.status, 'public-mismatch')
+  assert.equal(cycle.tagRef.status, 'invalid-tag-chain')
+  f.remote.tags.delete(f.info.tag)
+  const absent = await f.inspect()
+  assert.equal(absent.status, 'public-mismatch')
+  assert.equal(absent.tagRef.status, 'missing')
+})
+
+test('release inspection reports every asset discrepancy including an appcast digest mismatch', async t => {
+  const f = await fixture(t, '1.2.3', { latest: 'v2.0.0' })
+  await f.publish()
+  const release = f.remote.releases.get(f.info.tag)
+  const archive = release.assets.find(asset => asset.name.endsWith('.zip'))
+  archive.state = 'new'
+  archive.size += 1
+  delete archive.digest
+  release.assets.find(asset => asset.name === 'appcast.xml').digest = `sha256:${'0'.repeat(64)}`
+  release.assets = release.assets.filter(asset => !asset.name.endsWith('.dmg'))
+  release.assets.push({ ...archive }, { name: 'unexpected', state: 'uploaded' })
+  const report = await f.inspect()
+  assert.equal(report.status, 'public-mismatch')
+  assert.deepEqual(report.appcast, { localSignatureVerified: true, remoteAssetVerified: false })
+  const assetIssues = report.assets.filter(asset => asset.issues.length).map(asset => asset.issues)
+  for (const expected of [['size-mismatch', 'upload-state-mismatch', 'missing-digest'], ['digest-mismatch'], ['missing'], ['duplicate'], ['unexpected']]) assert.ok(assetIssues.some(issues => JSON.stringify(issues) === JSON.stringify(expected)))
+  release.prerelease = true
+  const wrongType = await f.inspect()
+  assert.equal(wrongType.status, 'public-mismatch')
+  assert.ok(wrongType.issues.includes('release-identity-mismatch'))
+})
+
+test('release inspection accepts a newer stable Latest and detects a missing promotion', async t => {
+  const older = await fixture(t, '1.2.3', { latest: 'v2.0.0' })
+  await older.publish()
+  const verified = await older.inspect()
+  assert.equal(verified.status, 'public-verified')
+  assert.deepEqual(verified.latest, { observed: { id: older.remote.latest.id, tag: 'v2.0.0', version: '2.0.0' }, candidateIsLatest: false, matchesPolicy: true })
+
+  const newer = await fixture(t, '2.0.0', { latest: 'v1.2.3', ignoreLatest: true })
+  await assert.rejects(newer.publish(), /Latest readback mismatch/)
+  const mismatch = await newer.inspect()
+  assert.equal(mismatch.status, 'public-mismatch')
+  assert.ok(mismatch.issues.includes('latest-mismatch'))
+})
+
+test('release inspection validates exact input, signed feed and repository before confirming publication', async t => {
+  const stable = await fixture(t, '1.2.3', { private: true })
+  const visibility = await stable.inspect()
+  assert.equal(visibility.status, 'query-failed')
+  assert.equal(visibility.stage, 'repository')
+  assert.match(visibility.error, /must be public/)
+  const redirected = await fixture(t, '1.2.3', { repositoryName: 'other/oc-chan' })
+  const foreign = await redirected.inspect()
+  assert.equal(foreign.status, 'query-failed')
+  assert.equal(foreign.stage, 'repository')
+  assert.match(foreign.error, /Unexpected GitHub release repository/)
+  assert.equal(redirected.remote.events.length, 1)
+  const before = stable.remote.events.length
+  await assert.rejects(stable.inspect({ expectedCommit: 'abc' }), /40-character/)
+  await assert.rejects(stable.inspect({ tag: 'v1.02.3' }), /Invalid strict stable release version/)
+  const metadata = join(stable.options.directory, 'appcast.xml')
+  await writeFile(metadata, (await readFile(metadata, 'utf8')).replace('更新说明', '篡改说明'))
+  await assert.rejects(stable.inspect(), /signature/)
+  assert.equal(stable.remote.events.length, before)
+
+  const preview = await fixture(t, '1.2.3', {}, 'push')
+  await assert.rejects(preview.inspect({ expectedCommit: defaultCommit }), /expected commit prefix/)
+  assert.deepEqual(preview.remote.events, [])
 })

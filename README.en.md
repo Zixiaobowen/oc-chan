@@ -101,6 +101,8 @@ npm run dev:window
 
 Development instances use isolated settings, Cargo build directories, and authenticated Unix sockets. They do not read or overwrite the installed app's personal settings. Press Ctrl+C to exit and drain the instance. Node is used only for build and development tools; the production backend runs in Rust. See the [development guide (Chinese)](docs/development.md) for headless debugging, targeted validation, and packaging commands.
 
+Graph Engineering records requirements and validation results, and recommends targeted checks for the affected code. See [Graph Engineering (Chinese)](docs/development.md#graph-engineering) for commands and usage.
+
 Task handoffs, audits, and migration experiment records stay local; `.gitignore` defines their exact scope. Public documentation, screenshots, migration interface contracts, and build-input JSON files remain tracked. Store handoffs in `docs/codex-handoffs/` and preserve required evidence outside temporary task directories. The existing [task closeout tool (Chinese)](docs/development.md#任务收尾), `npm run closeout:task`, requires a handoff already committed to remote main and cannot be used for these local records. Retain the worktree and report this limitation; do not force-add ignored files or bypass safety checks. Permission to push does not authorize cleanup.
 
 ## Documentation

@@ -91,22 +91,28 @@ export function cargoClosure(metadata, roots = RUST_ROOTS) {
   const entries = [...reached].map(([id, modes]) => ({ package: packages.get(id), workspace: workspace.has(id), classification: modes.size === 2 ? 'runtime-and-build' : [...modes][0] })).sort((a, b) => a.package.id.localeCompare(b.package.id))
   return { roots: selectedRoots, entries }
 }
-export function queryCargoMetadata(root) {
+export function readLockedCargoMetadata(root, { allFeatures = false } = {}) {
   root = realpathSync(root)
   const lock = readBounded(path.join(root, 'Cargo.lock')), manifest = readBounded(path.join(root, 'Cargo.toml'))
   const args = ['metadata', '--locked', '--format-version', '1', '--filter-platform', RUST_TARGET]
+  if (allFeatures) args.push('--all-features')
   const result = spawnSync('cargo', args, { cwd: root, encoding: 'utf8', timeout: 300000, maxBuffer: RUST_LIMITS.metadata, killSignal: 'SIGKILL', env: { ...process.env, CARGO_TERM_COLOR: 'never' } })
   requireThat(!result.error && !result.signal && result.status === 0, `cargo metadata unavailable (${result.error?.code ?? result.signal ?? result.status})`)
   let metadata; try { metadata = JSON.parse(result.stdout) } catch { throw new Error('cargo metadata returned invalid JSON') }
   requireThat(metadata.workspace_root === root, 'Cargo metadata belongs to another workspace')
+  return { root, metadata, lock, manifest, metadataSha256: sha256(result.stdout), command: `cargo ${args.join(' ')}` }
+}
+
+export function queryCargoMetadata(root) {
+  const { root: workspace, metadata, lock, manifest, metadataSha256, command } = readLockedCargoMetadata(root)
   const closure = cargoClosure(metadata), manifestHashes = { 'Cargo.toml': sha256(manifest) }
   for (const entry of closure.entries.filter(item => item.workspace)) {
     const filename = entry.package.manifest_path
-    requireThat(typeof filename === 'string' && within(root, filename) && realpathSync(filename) === filename, 'Workspace Cargo manifest escapes source root')
-    manifestHashes[path.relative(root, filename)] = sha256(readBounded(filename))
+    requireThat(typeof filename === 'string' && within(workspace, filename) && realpathSync(filename) === filename, 'Workspace Cargo manifest escapes source root')
+    manifestHashes[path.relative(workspace, filename)] = sha256(readBounded(filename))
   }
-  const source = { lockSha256: sha256(lock), manifestHashes, metadataSha256: sha256(result.stdout), command: `cargo ${args.join(' ')}` }
-  assertCargoSource(root, source)
+  const source = { lockSha256: sha256(lock), manifestHashes, metadataSha256, command }
+  assertCargoSource(workspace, source)
   return { ...closure, source, checksums: lockChecksums(lock) }
 }
 export function assertCargoSource(root, source) {

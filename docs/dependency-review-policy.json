@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "lockSha256": "a5cafd92e256576d2e02cd58afb848e0feb970b6aaa48733c54613a1e12bce70",
-  "cargoLockSha256": "08676e8686e83b396be68c3bf08eb3d87b3e7ef8cc2a0e12b11f4dfc70e77bf4",
+  "cargoLockSha256": "7775ab2d81f5c5b7f5aa21fa39f9b071fc9e3efb9ae403f8b140315c46b9bdbe",
   "allowedLicenses": [
     "Apache-2.0",
     "Apache-2.0 OR MIT",
@@ -49,6 +49,6 @@
     "Zlib OR Apache-2.0 OR MIT"
   ],
   "advisories": [],
-  "reviewedAt": "2026-11-17",
-  "dependencyChangeReason": "按用户确认恢复 React 19、React Flow、Three.js 与 Tauri/WKWebView，删除 GPUI 生产依赖；Rust核心、worker、原生插件和Sparkle 2.10.1保留。前端锁由历史完整React依赖恢复并以当前npm解析，Cargo重新解析Tauri宿主闭包；不宣称外部crate版本未变。前端实际打包清单与Rust许可闭包均重新校验，安全公告不设豁免。Sparkle仍由独立SDK归档SHA256与逐文件清单绑定，完整上游签名framework保留。新增WebView相关进程与包体积必须实测，不从技术替换推断性能改善。"
+  "reviewedAt": "2026-11-23",
+  "dependencyChangeReason": "按用户确认恢复 React 19、React Flow、Three.js 与 Tauri/WKWebView，删除 GPUI 生产依赖。Rust 核心、worker、原生插件和 Sparkle 2.10.1 保留。前端锁由历史完整 React 依赖恢复并以当前 npm 解析，Cargo 重新解析 Tauri 宿主闭包。更新 cookie 0.18.3 和 url 2.5.9，修复 RUSTSEC-2026-0594 和 RUSTSEC-2026-0592，并升级 url 需要的 form_urlencoded 1.2.3。前端打包清单和 Rust 许可闭包继续复核，安全公告不设豁免。Sparkle 由独立 SDK 归档 SHA-256 与逐文件清单绑定，保留完整上游签名 framework。新增 WebView 进程与包体积以实测为准。"
 }

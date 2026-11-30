@@ -108,8 +108,10 @@ export function parseAuditResult(result) {
   return audit
 }
 
-export function queryAudit(root) {
-  const result = spawnSync('npm', ['audit', '--json', '--package-lock-only', '--ignore-scripts', '--include=dev', '--include=optional', '--include=peer'], {
+export function queryAudit(root, { registry } = {}) {
+  const args = ['audit', '--json', '--package-lock-only', '--ignore-scripts', '--include=dev', '--include=optional', '--include=peer']
+  if (registry) args.push('--registry', registry)
+  const result = spawnSync('npm', args, {
     cwd: root, encoding: 'utf8', timeout: limits.auditTimeoutMs, maxBuffer: limits.auditBytes, killSignal: 'SIGKILL', windowsHide: true,
     env: { ...process.env, npm_config_update_notifier: 'false', npm_config_fund: 'false' }
   })

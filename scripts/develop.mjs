@@ -8,6 +8,7 @@ import { registerDevelopmentInstance, markDevelopmentInstanceStopped, cleanupSto
 import { ROOT, TARGET, NATIVE_RESOURCES, assert, boundedJson, digestFile, developmentBundleLayout, within } from './build-app.mjs'
 
 const execute = promisify(execFile)
+const processSampleMs = 10_000
 export function developmentOptions(args) {
   const options = { window: false, cleanup: true, resumeInstance: undefined }, seen = new Set()
   for (let index = 0; index < args.length; index++) {
@@ -72,8 +73,8 @@ export function parseProcesses(output) {
     return { pid: Number(match[1]), parent: Number(match[2]), group: Number(match[3]), birth: match[4] }
   })
 }
-async function processes() {
-  const { stdout } = await execute('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,lstart='], { encoding: 'utf8', timeout: 2000, maxBuffer: 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
+async function processes(timeout = processSampleMs) {
+  const { stdout } = await execute('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,lstart='], { encoding: 'utf8', timeout, maxBuffer: 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
   return parseProcesses(stdout)
 }
 export function observeGroup(rows, group, known, firstBirth) {
@@ -108,7 +109,7 @@ export async function launchDevelopment(options) {
   const resume = options.resumeInstance !== undefined
   const instance = resume ? path.resolve(options.resumeInstance) : await mkdtemp(path.join(instances, 'instance-'))
   assert(path.dirname(instance) === instances && /^instance-[\w-]+$/.test(path.basename(instance)), 'Resume must name a direct owned development instance')
-  let requestedSignal, interrupt, drained = true
+  let requestedSignal, interrupt, drained = true, appStarted = false
   const signal = name => { requestedSignal ??= name; interrupt?.() }
   const onInterrupt = () => signal('SIGINT'), onTerminate = () => signal('SIGTERM')
   process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate)
@@ -122,24 +123,36 @@ export async function launchDevelopment(options) {
       child.once('close', (code, termination) => resolve({ code, termination }))
     })
     if (!child.pid) { await completion; drained = true; throw spawnError ?? new Error('Development child did not start') }
-    if (stage === 'app' && env.OC_CHAN_PERFORMANCE === '1') console.log(`__OC_PERF_STAGE__${JSON.stringify({ performanceStage: 'app-spawn', atMs: launchedAt, pid: child.pid })}`)
+    if (stage === 'app') {
+      appStarted = true
+      if (env.OC_CHAN_PERFORMANCE === '1') console.log(`__OC_PERF_STAGE__${JSON.stringify({ performanceStage: 'app-spawn', atMs: launchedAt, pid: child.pid })}`)
+    }
     let pending, ended = false
-    const refresh = () => {
+    const refresh = timeout => {
       if (ended) return Promise.resolve([])
-      if (!pending) pending = processes().then(rows => {
+      if (!pending) pending = processes(timeout).then(rows => {
         const members = observeGroup(rows, child.pid, known, launchedAt)
         if (!members.length) ended = true
         return members
       }).finally(() => { pending = undefined })
       return pending
     }
-    const timer = setInterval(() => { refresh().catch(error => { monitorError ??= error; signalExit() }) }, 200)
+    const monitor = () => refresh().catch(error => { monitorError ??= error; signalExit() })
+    const timer = setInterval(monitor, 200)
     try {
-      await refresh()
+      await monitor()
       await Promise.race([completion, interrupted])
       clearInterval(timer)
-      let members = await refresh(); const deadline = Date.now() + 20000; let forced = false; const sent = new Map()
-      while (members.length) {
+      const forceAt = Date.now() + 20_000, deadline = forceAt + 5_000
+      const remaining = () => {
+        const time = deadline - Date.now()
+        assert(time > 0, 'Owned descendants did not exit; preserving the development instance')
+        return Math.min(time, processSampleMs)
+      }
+      const sent = new Map()
+      let members, forced = false
+      while ((members = await refresh(remaining())).length) {
+        forced ||= Date.now() >= forceAt
         const leaderAlive = members.some(member => member.pid === child.pid)
         // Every signal names an observed PID plus its unchanged birth, so a
         // disappearing leader never authorizes signaling an unrelated group.
@@ -147,26 +160,28 @@ export async function launchDevelopment(options) {
           if (!forced && leaderAlive && member.pid !== child.pid) continue
           const termination = forced ? 'SIGKILL' : 'SIGTERM'
           if (sent.get(member.pid) === termination) continue
-          const current = (await processes()).find(row => row.pid === member.pid)
+          const current = (await processes(remaining())).find(row => row.pid === member.pid)
           if (!current) continue
           assert(current.birth === member.birth && current.group === member.group, 'Process identity changed before termination')
           try { process.kill(member.pid, termination); sent.set(member.pid, termination) } catch (error) { if (error.code !== 'ESRCH') throw error }
         }
-        await delay(100); members = await refresh()
-        if (Date.now() >= deadline && !forced) forced = true
-        if (forced && Date.now() >= deadline + 5000 && members.length) throw new Error('Owned descendants did not exit; preserving the development instance')
+        await delay(100)
       }
       const result = await completion
-      if (monitorError) throw monitorError
       drained = true
+      if (monitorError) throw monitorError
       if (forced) throw new Error('Development child exceeded graceful shutdown deadline and required termination')
       if (spawnError) throw spawnError
       if (!requestedSignal && (result.code !== 0 || result.termination)) throw new Error(`Development child exited: ${result.termination ?? result.code}`)
+    } catch (error) {
+      if (monitorError && monitorError !== error) throw new AggregateError([monitorError, error], 'Development monitoring and owned process drainage failed')
+      throw error
     } finally { clearInterval(timer); interrupt = undefined }
   }
-  let failure, registered = false
+  let failure, record, registered = false
   try {
-    await registerDevelopmentInstance({ root: ROOT, instance, resume }); registered = true
+    await registerDevelopmentInstance({ root: ROOT, instance, resume, validateResume: async () => { record = await loadDevelopmentBuild(instance) } })
+    registered = true
     if (!resume) await mkdir(path.join(instance, 'profile'), { mode: 0o700 })
     const env = developmentEnvironment(instance, options)
     if (resume) delete env.OC_CHAN_ACCEPTANCE_SETTINGS
@@ -177,7 +192,7 @@ export async function launchDevelopment(options) {
       if (env.OC_CHAN_PERFORMANCE === '1') console.log(`__OC_PERF_STAGE__${JSON.stringify({ performanceStage: 'build-end', atMs: Date.now() })}`)
     }
     if (!requestedSignal) {
-      const record = await loadDevelopmentBuild(instance)
+      if (!resume) record = await loadDevelopmentBuild(instance)
       env.OC_CHAN_RESOURCE_DIR = record.developmentBundle.resourcesDir
       // The receipt, bundle identities and signature are verified before the
       // application can start. Consumers must not charge cold compilation to
@@ -192,8 +207,9 @@ export async function launchDevelopment(options) {
     if (drained && registered) {
       try {
         await markDevelopmentInstanceStopped({ root: ROOT, instance })
-        if (options.cleanup) { await cleanupStoppedDevelopmentInstance({ root: ROOT, instance }); console.log(`[oc-chan] 已清理本实例：${instance}`) }
-        else console.log(`[oc-chan] 已保留实例：${instance}（--no-cleanup）`)
+        if (options.cleanup && (!resume || appStarted)) {
+          await cleanupStoppedDevelopmentInstance({ root: ROOT, instance }); console.log(`[oc-chan] 已清理本实例：${instance}`)
+        } else console.log(`[oc-chan] 已保留实例：${instance}（${options.cleanup ? '恢复应用未启动' : '--no-cleanup'}）`)
       } catch (error) { failure = failure ? new AggregateError([failure, error], 'Development and owned-instance cleanup failed') : error }
     } else console.log(`[oc-chan] 已保留实例：${instance}（${registered ? '进程尚未确认排空' : '未取得实例所有权'}）`)
   }

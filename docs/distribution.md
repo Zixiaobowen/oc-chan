@@ -37,6 +37,8 @@ npm run install:local -- --delivery release/tauri/local-react-new
 
 第一条只核对已有交付；第二条会退出旧应用、同卷暂存并整包替换`/Applications/OC Chan.app`，验证新包就绪，失败尝试还原。也可在获得对应授权后用`npm run install:local`安装当前工作目录。工具不把旧交付当作当前源码，不改写或迁移个人设置、事件库及上游数据；目标被其他任务替换、安装锁占用、签名/摘要不符或路径不安全时拒绝操作。
 
+安装中途退出时，可在日志和安装证据均已落盘后用 `node scripts/install-local.mjs --inspect-interrupted <replace-journal.json绝对路径> <installation.json绝对路径>` 核对目录布局。报告对照目标、暂存、备份的设备与 inode，区分 `backup-intent` 的 `before-rename` 和 `after-rename`。`consistent` 退出 0，`missing`、`inconsistent` 和 `symlink` 退出 1。该入口只读现场。
+
 手动安装同样应先核对来源、归档摘要和实际签名，保留可还原旧包，退出旧应用，再整包替换唯一正式路径。不要合并新旧包内文件。启动后检查实际路径、版本、界面、采集、历史及个人设置；主进程存活不代表就绪。失败保留两份包和错误证据，不能反复覆盖或先删掉唯一可用的安装。
 
 安装成功后清理本次受管应用副本，保留ZIP、DMG、源码worktree和交付证据。已删除目录包的历史交付不再具备可直接安装的目录源；它仍可证明当时的来源与归档，不代表当前目录包存在。
@@ -99,6 +101,8 @@ GitHub Actions 使用 `SPARKLE_PRIVATE_KEY` Secret 签署稳定 feed 和 ZIP；�
 Actions产物可在成功运行记录中下载`oc-chan-macos-arm64-<运行编号>`。预览版和稳定版都使用`Zixiaobowen/oc-chan`的Release，发布job显式申请Contents写权限，使用内置`github.token`，不需要额外PAT。两种发布共用并发锁，先上传草稿、核对附件完整性，再公开并回读验证；预览版额外核对标签指向构建提交，稳定版只在版本较新时更新Latest。校验失败不公开草稿，公开后的错误保留Release供诊断，不自动删除。实际签名、公开下载及正式应用内升级须各自取得回执，不能以脚本单测代替。
 
 草稿核验与公开后的最终回读均要求每个附件的GitHub `digest`严格等于发布前从同一已打开文件句柄流式计算的`sha256:<本地摘要>`；摘要缺失或不一致（即使文件名和大小相同）也明确失败。
+
+发布请求的响应丢失时，用 `node scripts/publish-release.mjs --inspect <已验证分发件目录> <tag> <预期提交SHA>`。入口复验本地材料，并只读查询标签提交、发布状态与类型、附件上传状态及摘要、Latest 和稳定版 appcast。`public-verified` 退出 0，`missing`、`draft` 和 `public-mismatch` 退出 1，`query-failed` 或输入校验失败退出 2。
 
 发布准备还必须读取 schema 2 的 `package-manifest-arm64.json`，核对版本、arm64 架构和完整 ZIP/DMG 附件集合，并将文件名、长度、ZIP SHA-512 与 DMG SHA-256 同本地重算结果交叉核验。报告超过 16 MiB、缺失或不一致时，在创建发布输出目录前拒绝。
 

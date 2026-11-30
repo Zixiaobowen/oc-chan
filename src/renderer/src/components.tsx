@@ -4,7 +4,7 @@ import ChevronRight from 'kubai-icons-react/icons/chevron-right'
 import Database from 'kubai-icons-react/icons/database'
 import Sync from 'kubai-icons-react/icons/sync'
 import Search from 'kubai-icons-react/icons/search'
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { AgentInfo, SourceCapabilityId, SourceDiagnostic, SourceObservation, SourceStatus } from '../../shared/types'
 import { AGENT_ACTIVITY_WINDOW_MS } from '../../shared/types'
 import { isScheduleDirectorySource, sourceCapabilities } from '../../shared/source-capabilities'
@@ -231,9 +231,18 @@ function SourceRow({ source, observation, enabled }: { source: SourceStatus; obs
   const [pending, setPending] = useState(false)
   const [keepAction, setKeepAction] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const observed = observation ?? source
+  const latestSuccess = useRef(observed.lastSuccessAt)
   const request = useRef(false)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useLayoutEffect(() => {
+    const success = observed.lastSuccessAt
+    if (success && (!latestSuccess.current || success > latestSuccess.current)) {
+      latestSuccess.current = success
+      setError(null)
+    }
+  }, [observed.lastSuccessAt])
   const name = language === 'zh-CN' ? source.label : sourceLabels[source.label] ??
     (source.id.startsWith('launchctl:') ? source.label.replace(/^launchd 运行状态 · /, 'launchd runtime status · ') : source.label)
   const capabilities = sourceCapabilities(source)
@@ -241,6 +250,7 @@ function SourceRow({ source, observation, enabled }: { source: SourceStatus; obs
     (source.state === 'error' || source.state === 'partial') && Boolean(source.diagnostics?.some(diagnostic => diagnostic.retryable)))
   async function retry() {
     if (!canRetry || request.current) return
+    const successAtRetry = latestSuccess.current
     request.current = true
     setPending(true)
     setError(null)
@@ -248,13 +258,14 @@ function SourceRow({ source, observation, enabled }: { source: SourceStatus; obs
       if (!window.monitor) throw new Error(t('桌面连接不可用。', 'The desktop connection is unavailable.'))
       await window.monitor.retrySource(source.id)
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure))
+      if (mounted.current && latestSuccess.current === successAtRetry) {
+        setError(failure instanceof Error ? failure.message : String(failure))
+      }
     } finally {
       request.current = false
       if (mounted.current) setPending(false)
     }
   }
-  const observed = observation ?? source
   return <div className="source-row" data-source-id={source.id} tabIndex={-1}>
     <Database trigger="none" size={18} aria-hidden="true" />
     <div className="source-body">

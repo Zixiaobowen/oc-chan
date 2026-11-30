@@ -9,10 +9,46 @@ const row = id => `${ROWS}[data-event-id=${JSON.stringify(id)}]`
 const idsExpression = `Array.from(document.querySelectorAll(${JSON.stringify(ROWS)}), element => element.dataset.eventId)`
 const settled = `${$(ROOT)}?.getAttribute('aria-busy') === 'false' && !${$('.event-error')}`
 
-async function requestPage(ui, name) {
+// Hold one genuine IPC outcome at the renderer boundary so the pending UI and
+// delivery order can be checked in hidden WebKit without racing a short read.
+export async function holdMonitorReply(ui, method) {
+  await ui.evaluate(`(() => {
+    if (window.__ocSmokeHeldReply) throw new Error('An IPC outcome is already held');
+    const monitor = window.monitor, method = ${JSON.stringify(method)};
+    if (typeof monitor?.[method] !== 'function') throw new Error('Missing monitor method: ' + method);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const state = {
+      args: null, result: null,
+      release() { window.monitor = monitor; delete window.__ocSmokeHeldReply; release(); }
+    };
+    window.__ocSmokeHeldReply = state;
+    window.monitor = Object.freeze({ ...monitor, [method]: async (...args) => {
+      if (state.args) return monitor[method](...args);
+      state.args = args;
+      try {
+        const value = await monitor[method](...args);
+        state.result = { ok: true };
+        await gate;
+        return value;
+      } catch (error) {
+        state.result = { ok: false, error: String(error) };
+        await gate;
+        throw error;
+      }
+    } });
+    return true;
+  })()`)
+  return {
+    observe: () => ui.evaluate('(({ args, result }) => ({ args, result }))(window.__ocSmokeHeldReply)'),
+    release: () => ui.evaluate('(() => { window.__ocSmokeHeldReply?.release(); return true; })()')
+  }
+}
+
+async function requestPage(ui, name, activate = () => ui.click(action(name))) {
   const requestId = await ui.evaluate(`Number(${$(ROOT)}.dataset.eventRequestId)`)
   assert.ok(Number.isSafeInteger(requestId), 'event view must expose its request acknowledgement')
-  await ui.click(action(name))
+  await activate()
   // AppKit acknowledges input dispatch before WebKit necessarily handles it.
   // Waiting only for idle + 50 rows can therefore read the previous page.
   await ui.dom(`event ${name} request acknowledged`, `Number(${$(ROOT)}?.dataset.eventRequestId) === ${requestId + 1}`)
@@ -198,6 +234,10 @@ export async function exerciseEvents({ ui, main, renderer, capture, appendExecut
 
   await ui.stage('events-real-ipc-failure-retry-and-cancellation', async () => {
     const original = await page(ui)
+    const originalPage = await queryForRows(ui, main)
+    assert.notEqual(originalPage.result.next, null, 'original page must offer a next cursor')
+    const failedQuery = { ...originalPage.query, upper: originalPage.result.upper, before: originalPage.result.next }
+    let heldReply
     let failure
     try {
       await main.host('fault-command', { targetCommand: 'monitor_events', enabled: true })
@@ -206,9 +246,24 @@ export async function exerciseEvents({ ui, main, renderer, capture, appendExecut
       assert.deepEqual(await ui.evaluate(idsExpression), original, 'failed page request must preserve successful rows')
       await capture('events-real-ipc-failure')
       await main.host('fault-command', { targetCommand: 'monitor_events', enabled: false })
-      await requestPage(ui, 'retry')
+      heldReply = await holdMonitorReply(ui, 'events')
+      await ui.evaluate(`(() => { ${action('retry')}.focus(); return true; })()`)
+      await ui.dom('Retry has focus before keyboard activation', `document.activeElement === ${action('retry')}`)
+      await requestPage(ui, 'retry', () => ui.key('Enter', 'Enter', 13))
+      await ui.dom('the same Retry button remains focused and busy', `${$(ROOT)}.getAttribute('aria-busy') === 'true' && document.activeElement === ${action('retry')} && ${action('retry')}.getAttribute('aria-disabled') === 'true'`)
+      assert.deepEqual(await ui.evaluate(idsExpression), original, 'pending retry must retain the successful rows')
+      const observed = await ui.expect('retry returns an actual native result before delivery', async () => {
+        const reply = await heldReply.observe()
+        return reply.result && reply
+      })
+      assert.equal(observed.result.ok, true)
+      assert.deepEqual(observed.args, [failedQuery], 'retry must use the failed request’s query and cursor')
+      await heldReply.release()
+      heldReply = undefined
       const recovered = await page(ui)
       assert.notDeepEqual(recovered, original, 'retry must complete the failed next-page request')
+      await ui.dom('successful retry hands focus to the available Refresh page button', `document.activeElement === ${action('refresh')} && ${action('refresh')}.getAttribute('aria-disabled') === 'false'`)
+      assert.deepEqual((await queryForRows(ui, main)).query, failedQuery, 'recovered rows must match the real IPC page for the failed cursor')
       await requestPage(ui, 'previous')
       assert.deepEqual(await page(ui), original)
       await main.host('fault-command', { targetCommand: 'monitor_events', enabled: true })
@@ -224,8 +279,9 @@ export async function exerciseEvents({ ui, main, renderer, capture, appendExecut
       assert.deepEqual(await page(ui), original)
     } catch (error) { failure = error; throw error }
     finally {
-      try { await main.host('fault-command', { targetCommand: 'monitor_events', enabled: false }) }
-      catch (error) { throw new AggregateError([failure, error].filter(Boolean), 'Events IPC handler restoration failed') }
+      const cleanup = await Promise.allSettled([heldReply?.release(), main.host('fault-command', { targetCommand: 'monitor_events', enabled: false })])
+      const errors = cleanup.filter(result => result.status === 'rejected').map(result => result.reason)
+      if (errors.length) throw new AggregateError([failure, ...errors].filter(Boolean), 'Events IPC restoration failed')
     }
     await ui.click($('#event-source-filter'))
     const pausePoint = await ui.evaluate(`(() => {
@@ -284,7 +340,8 @@ export async function exerciseEvents({ ui, main, renderer, capture, appendExecut
     await ui.dom('resuming events allows requests again', `${action('refresh')}?.getAttribute('aria-disabled') === 'false'`)
     await requestPage(ui, 'refresh')
     assert.deepEqual(await page(ui), original, 'UI must successfully query again after pause cancellation and lock release')
-    return { channel: 'monitor_events', restored: true, cancellation: cancelled, uiCancellationRecovered: true, pauseDispatchMs }
+    return { channel: 'monitor_events', restored: true, cancellation: cancelled, uiCancellationRecovered: true, pauseDispatchMs,
+      oldPageRetained: true, focusRetained: true, retrySucceeded: true }
   })
 
   await ui.stage('events-pause-disable-and-coverage', async () => {

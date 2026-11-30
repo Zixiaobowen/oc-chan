@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { deliveryCleanupRoot, installOptions, replaceBundle as replaceTransaction } from './install-local.mjs'
+import { deliveryCleanupRoot, inspectInterruptedInstall, installOptions, replaceBundle as replaceTransaction } from './install-local.mjs'
 import { acquireInstallLock, checkInstallSpace, checkInstallTarget, installationJson } from './install-validation.mjs'
 
 test('installation is explicit and rejects the removed pre-push entry', () => {
@@ -32,6 +32,142 @@ function fixture(t, installed = true) {
 }
 const noAction = () => {}
 const replaceBundle = (staged, target, callbacks) => replaceTransaction(staged, target, { restart: noAction, validate: noAction, ...callbacks })
+
+function inspectionFixture(t, installed = true) {
+  const base = fixture(t, installed), dir = realpathSync(base.dir)
+  const target = path.join(dir, 'OC Chan.app'), staging = mkdtempSync(path.join(dir, '.oc-chan-install-'))
+  const staged = path.join(staging, 'OC Chan.app'), previous = path.join(staging, 'previous.app')
+  renameSync(base.staged, staged)
+  const evidenceDir = mkdtempSync(path.join(dir, 'installation-'))
+  const journal = path.join(staging, 'replace-journal.json'), evidence = path.join(evidenceDir, 'installation.json')
+  const identify = filename => { const { dev, ino } = lstatSync(filename); return { dev, ino } }
+  const entry = { schema: 2, at: 1000, target, staged, previous, source: identify(staged), old: installed ? identify(target) : null }
+  const installation = { schema: 2, target, staging, source: { version: '1.2.3', digest: 'a'.repeat(64) }, buildId: '00000000-0000-4000-8000-000000000001' }
+  writeFileSync(evidence, JSON.stringify(installation), { mode: 0o600 })
+  const record = (phase, overrides) => writeFileSync(journal, JSON.stringify({ ...entry, phase, ...overrides }), { mode: 0o600 })
+  const inspect = () => inspectInterruptedInstall({ ...installOptions(['--inspect-interrupted', journal, evidence]), expectedTarget: target })
+  return { ...base, dir, target, staging, staged, previous, journal, evidence, evidenceDir, entry, installation, record, inspect }
+}
+
+test('interrupted install inspection distinguishes both sides of backup intent without changing the scene', async t => {
+  const f = inspectionFixture(t)
+  f.record('backup-intent')
+  const lock = path.join(f.dir, '.oc-chan-install.lock')
+  acquireInstallLock(lock, { pid: 123 })()
+  const journalBytes = readFileSync(f.journal), evidenceBytes = readFileSync(f.evidence)
+  const pending = `${f.journal}.next`
+  writeFileSync(pending, 'existing pending write', { mode: 0o600 })
+  const before = await f.inspect()
+  assert.equal(before.status, 'consistent')
+  assert.equal(before.phase, 'backup-intent')
+  assert.equal(before.stage, 'before-rename')
+  assert.deepEqual(before.observed, {
+    target: { path: f.target, identity: f.entry.old, comparison: 'old' },
+    staged: { path: f.staged, identity: f.entry.source, comparison: 'source' },
+    backup: { path: f.previous, identity: null, comparison: 'missing' },
+  })
+  assert.equal(readFileSync(path.join(f.target, 'obsolete'), 'utf8'), 'old-only resource')
+  renameSync(f.target, f.previous)
+  const after = await f.inspect()
+  assert.equal(after.status, 'consistent')
+  assert.equal(after.phase, 'backup-intent')
+  assert.equal(after.stage, 'after-rename')
+  assert.deepEqual(after.observed, {
+    target: { path: f.target, identity: null, comparison: 'missing' },
+    staged: { path: f.staged, identity: f.entry.source, comparison: 'source' },
+    backup: { path: f.previous, identity: f.entry.old, comparison: 'old' },
+  })
+  assert.equal(existsSync(f.target), false)
+  assert.equal(readFileSync(path.join(f.previous, 'obsolete'), 'utf8'), 'old-only resource')
+  assert.equal(readFileSync(path.join(f.staged, 'version'), 'utf8'), 'new')
+  assert.equal(readFileSync(f.settings, 'utf8'), '{"language":"en"}')
+  assert.deepEqual(readFileSync(f.journal), journalBytes)
+  assert.deepEqual(readFileSync(f.evidence), evidenceBytes)
+  assert.equal(readFileSync(pending, 'utf8'), 'existing pending write')
+  assert.equal(readFileSync(path.join(lock, 'owner.json'), 'utf8'), '{"pid":123}')
+})
+
+test('interrupted install inspection validates real committed and rolled-back journal layouts', async t => {
+  for (const installed of [false, true]) {
+    const committed = inspectionFixture(t, installed)
+    await replaceBundle(committed.staged, committed.target, { stop: noAction, start: noAction })
+    const success = await committed.inspect()
+    assert.equal(success.status, 'consistent')
+    assert.equal(success.stage, 'committed')
+    assert.deepEqual(success.observed.target.identity, committed.entry.source)
+    assert.equal(success.observed.backup.comparison, 'missing')
+    assert.equal(success.expected.buildId, committed.installation.buildId)
+
+    const rolledBack = inspectionFixture(t, installed)
+    await assert.rejects(replaceBundle(rolledBack.staged, rolledBack.target, { stop: noAction, start: () => { throw new Error('failed readiness') } }), /failed readiness/)
+    const rollback = await rolledBack.inspect()
+    assert.equal(rollback.status, 'consistent')
+    assert.equal(rollback.stage, 'rolled-back')
+    assert.deepEqual(rollback.observed.target.identity, rolledBack.entry.old)
+    assert.deepEqual(rollback.observed.staged.identity, rolledBack.entry.source)
+  }
+})
+
+test('interrupted install inspection distinguishes missing applications and changed inode identities', async t => {
+  const f = inspectionFixture(t)
+  f.record('backup-intent')
+  const original = path.join(f.dir, 'original.app')
+  renameSync(f.target, original)
+  const missing = await f.inspect()
+  assert.equal(missing.status, 'missing')
+  assert.equal(missing.observed.target.comparison, 'missing')
+  mkdirSync(f.target)
+  const inconsistent = await f.inspect()
+  assert.equal(inconsistent.status, 'inconsistent')
+  assert.equal(inconsistent.observed.target.comparison, 'different')
+  assert.notDeepEqual(inconsistent.observed.target.identity, f.entry.old)
+  assert.equal(readFileSync(path.join(original, 'version'), 'utf8'), 'old')
+})
+
+for (const which of ['journal', 'evidence', 'staging', 'target', 'staged', 'previous']) test(`interrupted install inspection reports a symlink at ${which}`, async t => {
+  const f = inspectionFixture(t)
+  f.record('backup-intent')
+  const moved = path.join(f.dir, `real-${which}`)
+  if (which === 'previous') mkdirSync(moved)
+  else renameSync(f[which], moved)
+  symlinkSync(moved, f[which])
+  const report = await f.inspect()
+  assert.equal(report.status, 'symlink')
+  assert.ok(report.issues.some(issue => issue.path === f[which] && issue.code === 'symlink'))
+  assert.equal(lstatSync(f[which]).isSymbolicLink(), true)
+})
+
+test('interrupted install inspection rejects missing, oversized and mismatched metadata', async t => {
+  const f = inspectionFixture(t)
+  assert.equal((await f.inspect()).status, 'missing')
+  f.record('unknown-phase')
+  assert.equal((await f.inspect()).status, 'inconsistent')
+  f.record('backup-intent', { staged: path.join(f.dir, 'other/OC Chan.app') })
+  assert.equal((await f.inspect()).status, 'inconsistent')
+  f.record('backup-intent')
+  chmodSync(f.journal, 0o644)
+  assert.match((await f.inspect()).issues[0].message, /private owned regular file/)
+  chmodSync(f.journal, 0o600)
+  writeFileSync(f.evidence, JSON.stringify({ ...f.installation, staging: path.join(f.dir, '.oc-chan-install-other') }))
+  assert.equal((await f.inspect()).status, 'inconsistent')
+  writeFileSync(f.evidence, 'x'.repeat(16 * 1024 + 1))
+  assert.match((await f.inspect()).issues[0].message, /bounded regular file/)
+  rmSync(f.evidence)
+  assert.equal((await f.inspect()).status, 'missing')
+})
+
+test('interrupted install inspection CLI rejects a foreign staging path without reading the installed app', t => {
+  const f = inspectionFixture(t)
+  f.record('backup-intent')
+  const script = new URL('./install-local.mjs', import.meta.url)
+  assert.throws(() => execFileSync(process.execPath, [script.pathname, '--inspect-interrupted', f.journal, f.evidence], { stdio: ['ignore', 'pipe', 'pipe'] }), error => {
+    assert.equal(error.status, 1)
+    const report = JSON.parse(error.stdout.toString())
+    assert.equal(report.status, 'inconsistent')
+    assert.equal(report.observed, null)
+    return true
+  })
+})
 
 test('successful replacement removes obsolete bundle files and keeps user settings', async t => {
   const { target, staging, staged, settings } = fixture(t)

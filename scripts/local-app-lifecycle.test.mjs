@@ -49,10 +49,10 @@ async function launcher(f, { cleanup = true, resume = false } = {}) {
   if (!resume) await mkdir(instance, { recursive: true, mode: 0o700 })
   await writeFile(path.join(f.root, 'scripts/develop.mjs'), `
 import { registerDevelopmentInstance, markDevelopmentInstanceStopped, cleanupStoppedDevelopmentInstance } from './local-app-lifecycle.mjs'
-import { writeFile } from 'node:fs/promises'
+import { lstat, writeFile } from 'node:fs/promises'
 const root = process.cwd()
 const instance = ${JSON.stringify(instance)}
-await registerDevelopmentInstance({ root, instance, resume: process.argv.includes('--resume-instance') })
+await registerDevelopmentInstance({ root, instance, resume: process.argv.includes('--resume-instance'), validateResume: () => lstat(instance + '/profile') })
 process.on('SIGTERM', async () => {
   await writeFile(root + '/launcher-stopped.json', JSON.stringify({ signal: 'SIGTERM', pid: process.pid }))
   await markDevelopmentInstanceStopped({ root, instance })

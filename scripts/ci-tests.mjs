@@ -20,6 +20,7 @@ export const suites = {
   marketplace: ['scripts/build-plugin-market-rust.test.mjs'],
   delivery: ['scripts/local-delivery.test.mjs', 'scripts/delivery-source.test.mjs', 'scripts/delivery-zip.test.mjs'],
   performance: ['scripts/performance/core.test.mjs', 'scripts/performance/measurement.test.mjs', 'scripts/performance/fixtures.test.mjs', 'scripts/performance/soak-scenario.test.mjs', 'scripts/performance/sampler.test.mjs', 'scripts/performance/native-harness.test.mjs'],
+  graph: ['scripts/graph-engineering.test.mjs', 'scripts/graph-engineering/technology-review.test.mjs'],
   ci: ['scripts/ci-tests.test.mjs']
 }
 const core = filter => ({ package: 'oc-core', features: ['acceptance'], library: true, ...(filter ? { filter } : {}) })
@@ -59,11 +60,14 @@ const rules = [
   [/^plugins\/system-monitor\//, ['marketplace'], ['system', 'plugins'], '系统插件与宿主协议'],
   [/^native\//, ['install', 'packaging'], ['native', 'host'], '原生窗口、权限、材质和输入桥接'],
   [/^scripts\/local-install-lock\.test\.c$/, ['install'], [], '本机安装锁的原生测试观察器'],
+  [/^scripts\/(?:graph-engineering(?:\.mjs|\/.*)|check-local-apps\.mjs)$|^\.agents\/skills\/oc-chan-graph-engineering\//, ['graph'], [], '需求图、源码计划与实际回执合同'],
+  [/^\.github\/workflows\/technology-review\.yml$/, ['graph', 'ci'], [], '月度技术栈检查、产物与图任务录入'],
   [/^scripts\/closeout-task\.mjs$/, ['closeout'], [], '任务工作树收尾与远端交接门禁'],
   [/^scripts\/push-main\.mjs$/, ['install', 'delivery', 'closeout'], ['installer'], 'GitHub推送确认及其收尾消费者'],
   [/^scripts\/(?:install-(?:local|validation)|local-install-(?:readiness|process)|local-app-lifecycle|develop)\.(?:mjs|m)$|^\.githooks\//, ['install', 'delivery'], ['installer'], '本机安装、真实就绪与实例归属'],
   [/^scripts\/(?:version|release-workflow)\.mjs$|^\.github\/workflows\/release-(?:prepare|stable)\.yml$|^releases\//, ['versioning', 'updates'], [], '版本一致性与发布准备、正式发布入口'],
-  [/^scripts\/(?:prepare-release|publish-release|release-config|dist|sparkle-appcast|sparkle-test-fixture)\.mjs$/, ['updates', 'packaging'], [], 'Sparkle签名发布与打包'],
+  [/^scripts\/release-config\.mjs$/, ['versioning', 'updates', 'packaging'], [], '版本校验、发布与打包共用配置'],
+  [/^scripts\/(?:prepare-release|publish-release|dist|sparkle-appcast|sparkle-test-fixture)\.mjs$/, ['updates', 'packaging'], [], 'Sparkle签名发布与打包'],
   [/^scripts\/(?:build-app|check-package|dependency-review|rust-dependencies|sparkle-sdk)\.mjs$|^docs\/(?:package-baseline|dependency-review-policy)\.json$|^resources\/(?:rust-license-supplements\/|sparkle(?:-sdk-manifest)?\.json$)/, ['packaging', 'delivery'], [], 'Rust和Sparkle产物、锁绑定审计与完整许可证'],
   [/^scripts\/build-plugin-market-rust\.mjs$|^plugin-market\//, ['marketplace', 'packaging'], ['marketplace', 'system'], '原生插件发布目录'],
   [/^scripts\/build-marketplace-fixtures\.mjs$/, ['marketplace', 'performance', 'install'], ['marketplace', 'plugins', 'system'], '原生市场验收夹具与真实宿主场景'],
@@ -115,10 +119,21 @@ export function changeRange(environment) {
 export function changedFiles(base, cwd = root) {
   if (!/^[0-9a-f]{40}$/.test(base ?? '')) throw new Error('比较基准不是完整提交SHA')
   const output = execFileSync('git', ['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', base, 'HEAD', '--'], { cwd, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, timeout: 30000 })
+  return parseChangedFiles(output)
+}
+
+export function parseChangedFiles(output) {
+  if (typeof output !== 'string' || output && !output.endsWith('\0')) throw new Error('Git改动清单不完整')
   const entries = output ? output.slice(0, -1).split('\0') : []
   if (entries.length % 2) throw new Error('Git改动清单不完整')
   const files = [], removed = []
-  for (let index = 0; index < entries.length; index += 2) { if (!/^[ADMT]$/.test(entries[index])) throw new Error(`无法识别Git变更类型：${entries[index]}`); files.push(entries[index + 1]); if (entries[index] === 'D') removed.push(entries[index + 1]) }
+  for (let index = 0; index < entries.length; index += 2) {
+    const status = entries[index], file = entries[index + 1]
+    if (!/^[ADMT]$/.test(status)) throw new Error(`无法识别Git变更类型：${status}`)
+    if (!file) throw new Error('Git改动清单不完整')
+    files.push(file)
+    if (status === 'D') removed.push(file)
+  }
   return { files, removed }
 }
 function exitStatus(result) { if (result.error) throw result.error; if (result.signal) throw new Error(`行为测试被信号终止：${result.signal}`); return result.status }

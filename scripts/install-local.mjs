@@ -12,6 +12,10 @@ import { compileLocalProcessTool, launchForReadiness, nativeProcess, publishPriv
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const destination = '/Applications/OC Chan.app', lock = '/Applications/.oc-chan-install.lock'
+const stagingPrefix = '.oc-chan-install-'
+const journalName = 'replace-journal.json'
+const journalLimit = 16 * 1024
+const terminalPhases = ['committed', 'rolled-back', 'failed-before-replacement']
 function requireThat(value, message) { if (!value) throw new Error(message) }
 function run(file, args, cwd = root) { return execFileSync(file, args, { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim() }
 function exists(file) { try { lstatSync(file); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
@@ -33,11 +37,139 @@ export function deliveryCleanupRoot({ root, application }) {
 export function installOptions(args) {
   if (args.length === 0) return { mode: 'current' }
   if (args.length === 2 && ['--delivery', '--check-delivery'].includes(args[0])) return { mode: args[0] === '--delivery' ? 'delivery' : 'check', directory: path.resolve(args[1]) }
-  throw new Error('Usage: node scripts/install-local.mjs [--delivery DIRECTORY | --check-delivery DIRECTORY]')
+  if (args.length === 3 && args[0] === '--inspect-interrupted' && args[1] && args[2]) return { mode: 'inspect', journal: path.resolve(args[1]), evidence: path.resolve(args[2]) }
+  throw new Error('Usage: node scripts/install-local.mjs [--delivery DIRECTORY | --check-delivery DIRECTORY | --inspect-interrupted JOURNAL INSTALLATION_JSON]')
 }
+
+function inspectionPath(filename) {
+  const root = path.parse(filename).root
+  let current = root
+  const parts = path.relative(root, filename).split(path.sep)
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part)
+    const info = lstatSync(current)
+    if (info.isSymbolicLink()) throw Object.assign(new Error(`安装现场路径是符号链接：${current}`), { code: 'ELOOP', path: current })
+    if (index === parts.length - 1) return info
+    requireThat(info.isDirectory(), `安装现场父路径不是目录：${current}`)
+  }
+}
+
+function sameInspectionEntry(before, after) {
+  return same(before, after) && before.uid === after.uid && before.mode === after.mode && before.size === after.size && before.ctimeMs === after.ctimeMs && before.mtimeMs === after.mtimeMs
+}
+
+function sameInspectionOwner(before, after) {
+  return same(before, after) && before.uid === after.uid && before.mode === after.mode
+}
+
+async function readInspectionRecord(filename) {
+  const parent = path.dirname(filename), owner = inspectionPath(parent)
+  requireThat(owner.isDirectory() && owner.uid === process.getuid() && (owner.mode & 0o777) === 0o700, `安装现场元数据必须在当前用户的私有目录：${parent}`)
+  const before = inspectionPath(filename)
+  const value = await installationJson(filename, journalLimit, { privateEntry: before })
+  requireThat(sameInspectionEntry(before, inspectionPath(filename)) && sameInspectionOwner(owner, inspectionPath(parent)), `读取期间安装现场发生变化：${filename}`)
+  return { value, before, owner }
+}
+
+function replacementLayouts(old) {
+  const original = [old ? 'old' : 'missing', 'source', 'missing']
+  const backedUp = ['missing', 'source', old ? 'old' : 'missing']
+  const installed = ['source', 'missing', old ? 'old' : 'missing']
+  const before = ['before-rename', original], after = ['after-rename', backedUp]
+  return new Map([
+    ['prepared', [['prepared', original]]],
+    ['backup-intent', old ? [before, after] : []],
+    ['old-backed-up', old ? [['old-backed-up', backedUp]] : []],
+    ['install-intent', [['before-rename', backedUp], ['after-rename', installed]]],
+    ['new-installed', [['new-installed', installed]]],
+    ['rollback-stop-intent', [['rollback-stop-intent', installed]]],
+    ['rollback-new-intent', [['before-rename', installed], ['after-rename', backedUp]]],
+    ['rollback-old-intent', old ? [['before-rename', backedUp], ['after-rename', original]] : []],
+    ['committed', [['committed', installed], ['committed', ['source', 'missing', 'missing']]]],
+    ['rolled-back', [['rolled-back', original]]],
+    ['failed-before-replacement', [['failed-before-replacement', original]]],
+  ])
+}
+
+export async function inspectInterruptedInstall({ journal, evidence, expectedTarget = destination }) {
+  const report = { status: 'inconsistent', journal, evidence, phase: null, stage: null, expected: null, observed: null, issues: [] }
+  const issue = (error, filename) => {
+    const code = error.code === 'ELOOP' ? 'symlink' : error.code === 'ENOENT' ? 'missing' : 'inconsistent'
+    report.issues.push({ code, path: error.path ?? filename, message: error.message })
+    return code
+  }
+  const issuesStatus = () => report.issues.some(item => item.code === 'symlink') ? 'symlink' : report.issues.some(item => item.code === 'inconsistent') ? 'inconsistent' : 'missing'
+  const normalized = filename => typeof filename === 'string' && path.isAbsolute(filename) && path.resolve(filename) === filename && !filename.includes('\0')
+  if (![journal, evidence, expectedTarget].every(normalized)) {
+    issue(new Error('安装现场路径必须是规范化的绝对路径'), journal)
+    return report
+  }
+  const staging = path.dirname(journal), targetParent = path.dirname(expectedTarget)
+  const staged = path.join(staging, 'OC Chan.app'), backup = path.join(staging, 'previous.app')
+  if (path.basename(journal) !== journalName || path.basename(evidence) !== 'installation.json' ||
+      path.basename(expectedTarget) !== 'OC Chan.app' || path.dirname(staging) !== targetParent || !path.basename(staging).startsWith(stagingPrefix) || !/^[a-zA-Z0-9]{6}$/.test(path.basename(staging).slice(stagingPrefix.length))) {
+    issue(new Error('安装现场路径与暂存、日志和证据合同不符'), journal)
+    return report
+  }
+  const records = []
+  for (const filename of [journal, evidence]) {
+    try { records.push(await readInspectionRecord(filename)) } catch (error) { issue(error, filename) }
+  }
+  if (report.issues.length) { report.status = issuesStatus(); return report }
+  const [{ value: entry }, { value: installation }] = records
+  const identity = info => Number.isSafeInteger(info?.dev) && info.dev >= 0 && Number.isSafeInteger(info?.ino) && info.ino > 0
+  const layouts = replacementLayouts(entry?.old).get(entry?.phase)
+  report.phase = typeof entry?.phase === 'string' ? entry.phase : null
+  if (entry?.schema !== 2 || !layouts?.length || !Number.isSafeInteger(entry.at) || entry.at <= 0 || entry.target !== expectedTarget || entry.staged !== staged || entry.previous !== backup ||
+      !identity(entry.source) || !(entry.old === null || (identity(entry.old) && entry.old.dev === entry.source.dev && !same(entry.old, entry.source)))) {
+    issue(new Error('安装日志的阶段、路径或设备 inode 身份与安装合同不符'), journal)
+    return report
+  }
+  if (installation?.schema !== 2 || installation.target !== expectedTarget || installation.staging !== staging ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(installation.buildId ?? '') ||
+      typeof installation.source?.version !== 'string' || !installation.source.version || installation.source.version.length > 64 || !/^[a-f0-9]{64}$/.test(installation.source.digest ?? '')) {
+    issue(new Error('安装证据与本次暂存、目标或构建身份不符'), evidence)
+    return report
+  }
+  const deviceInode = ({ dev, ino }) => ({ dev, ino })
+  report.expected = { source: deviceInode(entry.source), old: entry.old && deviceInode(entry.old), version: installation.source.version, sourceDigest: installation.source.digest, buildId: installation.buildId }
+  const observe = filename => {
+    try {
+      const info = inspectionPath(filename)
+      requireThat(info.isDirectory() && identity(info), `待检查的应用不是具有有效设备 inode 身份的真实目录：${filename}`)
+      return { path: filename, identity: deviceInode(info), comparison: same(info, entry.source) ? 'source' : same(info, entry.old) ? 'old' : 'different' }
+    } catch (error) {
+      return { path: filename, identity: null, comparison: error.code === 'ENOENT' ? 'missing' : issue(error, filename) }
+    }
+  }
+  report.observed = { target: observe(expectedTarget), staged: observe(staged), backup: observe(backup) }
+  try {
+    for (const [index, filename] of [journal, evidence].entries()) {
+      const { before, owner } = records[index]
+      requireThat(sameInspectionEntry(before, inspectionPath(filename)) && sameInspectionOwner(owner, inspectionPath(path.dirname(filename))), `检查期间安装现场发生变化：${filename}`)
+    }
+    for (const observed of Object.values(report.observed)) {
+      const next = observe(observed.path)
+      requireThat(next.comparison === observed.comparison && (next.identity ? same(next.identity, observed.identity) : !observed.identity), `检查期间应用身份发生变化：${observed.path}`)
+    }
+  } catch (error) { issue(error, journal) }
+  if (report.issues.length) { report.status = issuesStatus(); return report }
+  const actual = Object.values(report.observed).map(item => item.comparison)
+  const matched = layouts.find(([, expected]) => expected.every((value, index) => value === actual[index]))
+  if (matched) {
+    report.status = 'consistent'
+    report.stage = matched[0]
+  } else {
+    const missing = layouts.some(([, expected]) => expected.every((value, index) => value === actual[index] || actual[index] === 'missing'))
+    report.status = missing ? 'missing' : 'inconsistent'
+    report.issues.push({ code: report.status, path: journal, message: '观察到的应用身份布局与此安装阶段不符' })
+  }
+  return report
+}
+
 export async function replaceBundle(staged, target, { stop, start, restart, validate }) {
   for (const callback of [stop, start, restart, validate]) requireThat(typeof callback === 'function', 'Installation requires explicit stop/start/restore/validation callbacks')
-  const directory = path.dirname(staged), previous = path.join(directory, 'previous.app'), journal = path.join(directory, 'replace-journal.json')
+  const directory = path.dirname(staged), previous = path.join(directory, 'previous.app'), journal = path.join(directory, journalName)
   const sourceInfo = lstatSync(staged), parentInfo = lstatSync(path.dirname(target))
   requireThat(sourceInfo.isDirectory() && !sourceInfo.isSymbolicLink() && sourceInfo.dev === parentInfo.dev, '安装暂存包必须是同一磁盘上的真实目录')
   requireThat(!exists(previous) && !exists(journal), '还原位置或安装日志已存在，拒绝覆盖')
@@ -78,6 +210,11 @@ export async function replaceBundle(staged, target, { stop, start, restart, vali
   }
 }
 export async function installLocal(options) {
+  if (options.mode === 'inspect') {
+    const report = await inspectInterruptedInstall(options)
+    console.log(JSON.stringify(report))
+    return report
+  }
   requireThat(process.platform === 'darwin' && process.arch === 'arm64', '本机安装仅支持macOS arm64')
   if (options.mode === 'check') {
     const checked = await verifyDeliveryForInstall(options.directory, root)
@@ -141,8 +278,8 @@ export async function installLocal(options) {
     requireThat(same(lstatSync(lock), lockIdentity), '安装锁已被替换，保留未知锁')
     requireThat(gateDrained, '原生启动进程未证明排空，保留安装锁')
     if (failure && replacementStarted) {
-      const journal = await installationJson(path.join(staging, 'replace-journal.json'), 16384)
-      requireThat(journal.schema === 2 && journal.target === destination && ['committed', 'rolled-back', 'failed-before-replacement'].includes(journal.phase), '安装日志未到已确认终态，保留安装锁')
+      const journal = await installationJson(path.join(staging, journalName), journalLimit)
+      requireThat(journal.schema === 2 && journal.target === destination && terminalPhases.includes(journal.phase), '安装日志未到已确认终态，保留安装锁')
       const expected = journal.phase === 'committed' ? journal.source : journal.old, current = exists(destination) ? lstatSync(destination) : null
       requireThat(expected ? same(current, expected) : !current, '终态目标身份不匹配，保留安装锁')
     }
@@ -151,4 +288,9 @@ export async function installLocal(options) {
   process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt)
   if (failure) throw new Error(`本地安装或清理未完成；暂存与回执保留：${staging ?? '未创建'}；${evidenceDirectory ?? '未创建'}；未确认的安装锁：${exists(lock) ? lock : '已安全释放'}`, { cause: failure })
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) installLocal(installOptions(process.argv.slice(2))).catch(error => { console.error('[oc-chan] 本地安装失败：', inspect(error, { depth: null })); process.exitCode = 1 })
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try {
+    const options = installOptions(process.argv.slice(2)), result = await installLocal(options)
+    if (options.mode === 'inspect' && result.status !== 'consistent') process.exitCode = 1
+  } catch (error) { console.error('[oc-chan] 本地安装失败：', inspect(error, { depth: null })); process.exitCode = 1 }
+}

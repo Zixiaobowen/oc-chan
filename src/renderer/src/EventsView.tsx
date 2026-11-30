@@ -137,6 +137,8 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
   viewRef.current = view
   const generation = useRef(0)
   const lastRequestId = useRef(view.requestId)
+  const retryButton = useRef<HTMLButtonElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
   const canRead = enabled && active && visible
 
   useLayoutEffect(() => {
@@ -182,6 +184,7 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
         fail(new Error('事件页与请求不匹配，请重试 / Event page does not match the request; please retry'))
         return
       }
+      if (document.activeElement === retryButton.current) refreshButton.current?.focus()
       onViewChange(previous => ({ ...previous, applied: request.filters, query: { ...request.query, upper: page.upper },
         page, history: request.history, pageNumber: request.pageNumber, request: null, error: null, readAt: new Date().toISOString() }))
       setPhase('ready')
@@ -189,12 +192,12 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
     return () => { generation.current += 1; void monitor.cancelEvents().catch(reportDesktopFailure) }
   }, [canRead, view.requestId, onViewChange])
 
-  function requestPage(request: EventRequest) {
+  function requestPage(request: EventRequest, retry = false) {
     if (!canRead) return
     generation.current += 1
     void window.monitor?.cancelEvents().catch(reportDesktopFailure)
     setPhase('loading')
-    onViewChange(previous => ({ ...previous, request, requestId: previous.requestId + 1, error: null }))
+    onViewChange(previous => ({ ...previous, request, requestId: previous.requestId + 1, error: retry ? previous.error : null }))
   }
 
   function apply(filters: EventFilters, reason: 'apply' | 'clear' | 'latest') {
@@ -290,7 +293,9 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
       <p><strong>{t('事件读取失败。', 'Event read failed.')}</strong> {page ? t('下方保留上次成功页，失败请求没有替换列表或游标。', 'The last successful page remains below; the failed request did not replace the list or cursor.') : t('尚无成功读取结果，不能判定没有事件。', 'No successful result is available; this does not mean there are no events.')}</p>
       {view.request && <p>{['apply', 'clear'].includes(view.request.reason) ? t('新筛选未应用：', 'New filters were not applied: ') : t('未完成的请求：', 'Unfinished request: ')}{filterDescription(view.request.filters, view.request.query)} · {t(`第 ${view.request.pageNumber} 页`, `Page ${view.request.pageNumber}`)}</p>}
       <p>{view.error}</p>
-      <button type="button" className="button secondary" data-event-action="retry" aria-disabled={unavailable} onClick={() => { if (!unavailable && view.request) requestPage(view.request) }}>{t('重试失败请求', 'Retry failed request')}</button>
+      <button ref={retryButton} type="button" className="button secondary" data-event-action="retry" aria-disabled={unavailable} aria-busy={busy} onClick={() => {
+        if (!unavailable && view.request) requestPage(view.request, true)
+      }}>{t('重试失败请求', 'Retry failed request')}</button>
     </div>}
     {snapshot.events.error && <p className="event-collection-error">{t('事件采集异常：', 'Event collection error: ')}{snapshot.events.error} {t('列表读取与后台采集分别报告；可在数据来源页查看并重试采集。', 'List reads and background collection are reported separately; inspect and retry collection in Sources.')}</p>}
 
@@ -301,7 +306,7 @@ export default function EventsView({ snapshot, enabled, active, view, onViewChan
           <p className="event-counts">{page ? t(`本页 ${page.entries.length} 条 · 第 ${view.pageNumber} 页 · 全库保留 ${page.retention.count.toLocaleString(language)} 条（读取时）`, `${page.entries.length} on this page · Page ${view.pageNumber} · ${page.retention.count.toLocaleString(language)} retained in the database at read time`) : t('本页尚未读取 · 全库数量见保留信息', 'Page not yet read · Database count is in retention details')}</p>
         </div>
         <div className="event-list-actions">
-          <button type="button" className="button secondary" data-event-action="refresh" aria-disabled={unavailable} onClick={() => {
+          <button ref={refreshButton} type="button" className="button secondary" data-event-action="refresh" aria-disabled={unavailable} onClick={() => {
             if (!unavailable) requestPage({ query: view.query, filters: view.applied, history: view.history, pageNumber: view.pageNumber, reason: 'refresh' })
           }}><Sync trigger="none" size={14} aria-hidden="true" />{t('刷新本页', 'Refresh page')}</button>
           <button type="button" className="button secondary" data-event-action="latest" aria-disabled={unavailable} onClick={() => { if (!unavailable) apply(view.applied, 'latest') }}>{t('查看最新', 'View latest')}</button>

@@ -1,0 +1,34 @@
+[
+  {
+    "id": "tern.2d-navigation",
+    "anchors": [
+      { "id": "menu", "path": "src/renderer/src/AgentTopology.tsx", "marker": "async function navigateToTern" },
+      { "id": "desktop", "path": "src/renderer/src/desktop-api.ts", "marker": "focusAgentInTern: agentId => call('monitor_focus_agent_in_tern'" },
+      { "id": "permission", "path": "src-tauri/src/commands.rs", "marker": "(\"monitor_focus_agent_in_tern\", 1)" },
+      { "id": "host", "path": "src-tauri/src/host_commands.rs", "marker": "\"monitor_focus_agent_in_tern\" =>" },
+      { "id": "service", "path": "crates/oc-core/src/tern/mod.rs", "marker": "pub async fn focus(" },
+      { "id": "native", "path": "native/tern-present.swift", "marker": "func presentWindow(" },
+      { "id": "smoke", "path": "scripts/smoke/topology-scenarios.mjs", "marker": "topology-2D-context-menu-actions" }
+    ],
+    "links": [
+      { "from": "menu", "to": "desktop", "relation": "calls" },
+      { "from": "desktop", "to": "host", "relation": "dispatches" },
+      { "from": "host", "to": "service", "relation": "calls" },
+      { "from": "service", "to": "native", "relation": "executes" }
+    ],
+    "checks": ["tern-hidden", "tern-foreground"]
+  },
+  {
+    "id": "local-apps.commit-gate",
+    "anchors": [
+      { "id": "hook", "path": ".githooks/pre-commit", "marker": "exec node" },
+      { "id": "scan", "path": "scripts/check-local-apps.mjs", "marker": "git', ['worktree', 'list'" },
+      { "id": "excluded-snapshot", "path": "scripts/check-local-apps.mjs", "marker": "entry.name === 'source-snapshot'" },
+      { "id": "cleanup", "path": "scripts/local-app-lifecycle.mjs", "marker": "export async function cleanupLocalWorktree(" }
+    ],
+    "links": [
+      { "from": "hook", "to": "scan", "relation": "executes" }
+    ],
+    "checks": ["local-app-gate", "local-app-cleanup"]
+  }
+]

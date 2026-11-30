@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { until } from '../performance/core.mjs'
-import { exerciseEmptyEvents, exerciseEvents } from './events-scenarios.mjs'
+import { exerciseEmptyEvents, exerciseEvents, holdMonitorReply } from './events-scenarios.mjs'
 import { exerciseNotifications } from './notification-scenarios.mjs'
 import { exerciseTopology } from './topology-scenarios.mjs'
 import { exerciseMarketplace, verifyMarketplaceRestart } from './marketplace-scenarios.mjs'
@@ -201,6 +201,106 @@ async function lockDatabase(filename) {
   }
 }
 
+async function lockEvents(ui) {
+  return lockDatabase(path.join((await ui.info()).profile, 'events', 'events.sqlite'))
+}
+
+async function withSmokeLock(acquire, action) {
+  const release = await acquire()
+  let failure
+  try { return await action() }
+  catch (error) { failure = error; throw error }
+  finally {
+    try { await release() }
+    catch (error) { throw new AggregateError([failure, error].filter(Boolean), 'Smoke database lock release failed') }
+  }
+}
+
+async function exerciseSourceRetry({ ui, renderer, manifest }) {
+  const source = '[data-source-section="events"] [data-source-id="hermes-events"]'
+  const retry = $(`${source} .source-actions button`)
+  const alert = $(`${source} .source-retry-error`)
+  const successTime = `${$(`${source} .source-timing > div:nth-child(2) time`)}?.dateTime`
+  const attemptTime = `${$(`${source} .source-timing > div:first-child time`)}?.dateTime`
+  const refresh = () => renderer.evaluate('window.monitor.refresh("events")', 20_000)
+  const rejectSource = async () => {
+    await withSmokeLock(() => lockHistory(manifest), refresh)
+    await ui.dom('real Hermes history read failure exposes source Retry', `!!${$(`${source} .badge-error`)} && ${retry}?.getAttribute('aria-disabled') === 'false'`)
+  }
+  const startRetry = async () => {
+    await ui.evaluate(`(() => { ${retry}.focus(); return true; })()`)
+    await ui.dom('source Retry has keyboard focus', `document.activeElement === ${retry}`)
+    await ui.key('Enter', 'Enter', 13)
+  }
+  const assertRecovered = previous => ui.dom('same source has a newer complete successful sample and no retry error',
+    `!!${$(`${source} .badge-ok`)} && ${successTime} > ${JSON.stringify(previous)} && !${alert}`)
+
+  await ui.stage('collectors-retry-error-recovery', async () => {
+    const initial = await ui.dom('Hermes source initially has a complete successful sample', successTime)
+    await rejectSource()
+    assert.equal(await ui.evaluate(successTime), initial, 'a failed source sample must retain its previous success time')
+    assert.ok(await ui.evaluate(attemptTime) > initial, 'the failed source sample must advance its attempt time')
+    await withSmokeLock(() => lockEvents(ui), async () => {
+      await startRetry()
+      await ui.dom('real retry rejection appears on the source row and retains Retry focus',
+        `${alert}?.textContent.includes('OC_EVENT_LOCKED') && document.activeElement === ${retry} && ${retry}.getAttribute('aria-busy') === 'false'`)
+    })
+    await refresh()
+    await assertRecovered(initial)
+    await ui.dom('source recovery retains the focused action',
+      `document.activeElement === ${retry} && ${retry}.getAttribute('aria-disabled') === 'true'`)
+    const recoveredAt = await ui.evaluate(successTime)
+
+    await rejectSource()
+    const heldReply = await holdMonitorReply(ui, 'retrySource')
+    let failure
+    try {
+      await withSmokeLock(() => lockEvents(ui), async () => {
+        await startRetry()
+        const reply = await ui.expect('the old retry actually rejects while its callback remains held', async () => {
+          const observed = await heldReply.observe()
+          return observed.result && observed
+        })
+        assert.deepEqual(reply.args, ['hermes-events'])
+        assert.equal(reply.result.ok, false)
+        assert.match(reply.result.error, /OC_EVENT_LOCKED/)
+      })
+      await refresh()
+      await assertRecovered(recoveredAt)
+      await ui.dom('source recovery precedes delivery of the old rejection',
+        `document.activeElement === ${retry} && ${retry}.getAttribute('aria-busy') === 'true'`)
+      await heldReply.release()
+      await ui.dom('late rejection settles without restoring the error or losing focus',
+        `document.activeElement === ${retry} && ${retry}.getAttribute('aria-busy') === 'false' && !${alert}`)
+      return { errorShown: true, recovered: true, lateRejectionIgnored: true }
+    } catch (error) { failure = error; throw error }
+    finally {
+      try { await heldReply.release() }
+      catch (error) { throw new AggregateError([failure, error].filter(Boolean), 'Source retry IPC delivery restoration failed') }
+    }
+  })
+}
+
+async function appendEventExecutions(manifest, executions) {
+  const owned = await fixtureFile(manifest, 'database', 128 * 1024 * 1024)
+  let database
+  try {
+    database = new DatabaseSync(owned.path)
+    database.exec('PRAGMA busy_timeout=500; PRAGMA hard_heap_limit=16777216')
+    const insert = database.prepare('INSERT INTO executions(id,job_id,status,claimed_at,finished_at,delivery_outcome) VALUES(?,?,?,?,?,?)')
+    const now = new Date().toISOString(), job = manifest.hermesJobIds[0].slice('hermes-job:'.length)
+    for (const [id, delivery] of executions) insert.run(id, job, 'failed', now, now, delivery)
+    return now
+  } finally { try { database?.close() } finally { await owned.file.close() } }
+}
+
+const appendInitialEvents = manifest => appendEventExecutions(manifest, [['smoke-event-first', 'failed'], ['smoke-event-second', 'delivered']])
+
+function exerciseEventScenarios({ ui, main, renderer, capture, manifest }) {
+  return exerciseEvents({ ui, main, renderer, capture, lockHistory: () => lockHistory(manifest), lockEvents: () => lockEvents(ui),
+    appendExecution: () => appendEventExecutions(manifest, [['smoke-f05-background', 'delivered']]) })
+}
+
 function historyResource(info) {
   const source = info.resources.sources.find(source => source.source === 'history')
   assert.ok(source, 'real Hermes history resource accounting must exist')
@@ -345,7 +445,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
       const fixtureAgent = snapshot.agents.data.agents.find(agent => ${JSON.stringify(manifest.agentIds)}.includes(agent.id) && agent.kind === 'main');
       if (!fixtureAgent) return false;
       return {
-        sections: Object.fromEntries(['agents','schedules','system','events'].map(section => [section, {error:snapshot[section].error, sources:snapshot[section].data.sources.map(source => ({id:source.id,state:source.state}))}])),
+        sections: Object.fromEntries(['agents','schedules','system','events'].map(section => [section, {error:snapshot[section].error, lastSuccessAt:snapshot[section].lastSuccessAt, sources:snapshot[section].data.sources.map(source => ({id:source.id,state:source.state}))}])),
         agent: snapshot.agents.data.agents[0], fixtureAgent, agentCount: snapshot.agents.data.agents.length,
         fixtureAgentCount: snapshot.agents.data.agents.filter(agent => ${JSON.stringify(manifest.agentIds)}.includes(agent.id)).length,
         activeSubagentCount: snapshot.agents.data.activeSubagentCount,
@@ -357,6 +457,8 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     for (const [section, value] of Object.entries(initial.sections)) {
       assert.equal(value.error, null, `${section} collection failed`)
       assert.ok(value.sources.length > 0, `${section} must expose sources`)
+      assert.ok(value.lastSuccessAt, `${section} must have a completed successful collection`)
+      assert.ok(value.sources.some(source => source.id !== 'collection-resources' && ['ok', 'empty', 'partial'].includes(source.state)), `${section} must expose an available collector source`)
     }
     assert.equal(initial.fixtureAgentCount, 32, 'All 32 live descriptor-backed fixture agents must be discovered')
     assert.equal(initial.activeSubagentCount, null, 'unknown active subagent count must remain null')
@@ -366,16 +468,29 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     await ui.navigate('本机概览', 'Overview')
     await ui.dom('overview preserves unknown active count', `${$('.summary-strip button:nth-child(2) strong')}?.textContent === '—'`)
     await ui.navigate('数据来源', 'Data sources')
-    for (const section of ['agents', 'schedules', 'system', 'events']) {
+    const sections = Object.keys(initial.sections)
+    let sourceCount = 0
+    for (const section of sections) {
       await ui.dom(`${section} sources rendered`, `${$(`[data-source-section="${section}"]`)}?.querySelectorAll('[data-source-id]').length > 0`)
       for (const source of initial.sections[section].sources) {
         await ui.dom(`${section}/${source.id} source row`, `!!${$(`[data-source-section="${section}"] [data-source-id=${JSON.stringify(source.id)}]`)}`)
+        sourceCount++
       }
     }
     await ui.dom('real descriptor provenance is visible', `!!${$('[data-source-id="omp-ownership"]')}`)
-    return { evidence: { agents: 'real ps/lsof over 32 owned fixture sessions', schedules: 'fixture files and SQLite through production collectors', system: 'real Rust macOS collector' }, agents: initial.agentCount, fixtureAgents: initial.fixtureAgentCount, tasks: initial.taskCount, activeSubagents: null }
+    return { sections, sourceCount, evidence: { agents: 'real ps/lsof over 32 owned fixture sessions', schedules: 'fixture files and SQLite through production collectors', system: 'real Rust macOS collector' }, agents: initial.agentCount, fixtureAgents: initial.fixtureAgentCount, tasks: initial.taskCount, activeSubagents: null }
   })
-  if (scenario === 'collectors') return { collectors: initial }
+  if (scenario === 'collectors') {
+    await exerciseSourceRetry({ ui, renderer, manifest })
+    return { collectors: initial }
+  }
+  if (scenario === 'events') {
+    await exerciseEmptyEvents(ui)
+    await appendInitialEvents(manifest)
+    await renderer.evaluate('window.monitor.refresh("events")', 20_000)
+    await exerciseEventScenarios({ ui, main, renderer, capture, manifest })
+    return {}
+  }
   if (scenario === 'notifications') {
     const notifications = await exerciseNotifications({ ui, main, renderer, manifest, capture })
     return { settings: { notifications } }
@@ -548,15 +663,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     await ui.navigate('数据来源', 'Data sources')
     const before = await ui.evaluate('window.monitor.events({sourceId:"hermes-events"})')
     assert.deepEqual(before.entries, [], 'the initial execution history must only establish a baseline')
-    const owned = await fixtureFile(manifest, 'database', 128 * 1024 * 1024)
-    const db = new DatabaseSync(owned.path)
-    try {
-      db.exec('PRAGMA busy_timeout=500; PRAGMA hard_heap_limit=16777216')
-      const insert = db.prepare('INSERT INTO executions(id,job_id,status,claimed_at,finished_at,delivery_outcome) VALUES(?,?,?,?,?,?)')
-      const now = new Date().toISOString(), job = manifest.hermesJobIds[0].slice('hermes-job:'.length)
-      insert.run('smoke-event-first', job, 'failed', now, now, 'failed')
-      insert.run('smoke-event-second', job, 'failed', now, now, 'delivered')
-    } finally { db.close(); await owned.file.close() }
+    await appendInitialEvents(manifest)
     const started = performance.now()
     for (let sample = 0; sample < 100; sample++) {
       const sampleStarted = performance.now()
@@ -590,24 +697,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     return { samples: 100, durationMs: performance.now() - started, types: page.entries.map(event => event.type), retention: restarted.retention, coverage: restarted.coverage }
   })
 
-  await exerciseEvents({ ui, main, renderer, capture, lockHistory: () => lockHistory(manifest),
-    lockEvents: async () => {
-      const filename = path.join((await ui.info()).profile, 'events', 'events.sqlite')
-      return lockDatabase(filename)
-    },
-    appendExecution: async () => {
-      const owned = await fixtureFile(manifest, 'database', 128 * 1024 * 1024)
-      let database
-      try {
-        database = new DatabaseSync(owned.path)
-        database.exec('PRAGMA busy_timeout=500; PRAGMA hard_heap_limit=16777216')
-        const now = new Date().toISOString()
-        database.prepare('INSERT INTO executions(id,job_id,status,claimed_at,finished_at,delivery_outcome) VALUES(?,?,?,?,?,?)')
-          .run('smoke-f05-background', manifest.hermesJobIds[0].slice('hermes-job:'.length), 'failed', now, now, 'delivered')
-        return now
-      } finally { try { database?.close() } finally { await owned.file.close() } }
-    }
-  })
+  await exerciseEventScenarios({ ui, main, renderer, capture, manifest })
   const notifications = await exerciseNotifications({ ui, main, renderer, manifest, capture })
 
   const settings = { appearance: 'dark', darkTheme: 'nord', notifications }

@@ -244,7 +244,9 @@ extern "C" void oc_wk_request(void *pointer, const char *operation, const char *
       finish(cb, ctx, @YES, nil);
     } else if (!strcmp(operation, "capture")) {
       WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
-      config.rect = webview.bounds; config.snapshotWidth = @640;
+      config.rect = webview.bounds;
+      // Retina snapshots use two pixels per point. Bound image size for dense 3D scenes.
+      config.snapshotWidth = @480;
       config.afterScreenUpdates = NO;
       __weak WKWebView *bound = webview;
       [webview takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *error) {
@@ -255,7 +257,11 @@ extern "C" void oc_wk_request(void *pointer, const char *operation, const char *
         if (!cg) { finish(cb, ctx, nil, @"snapshot lacks pixel image"); return; }
         NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:cg];
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (!png || png.length > 700 * 1024) { finish(cb, ctx, nil, @"PNG missing or exceeds 700KiB"); return; }
+        if (!png) { finish(cb, ctx, nil, @"snapshot PNG encoding failed"); return; }
+        if (png.length > 700 * 1024) {
+          finish(cb, ctx, nil, [NSString stringWithFormat:@"snapshot PNG uses %lu bytes, exceeding 700KiB", (unsigned long)png.length]);
+          return;
+        }
         finish(cb, ctx, @{ @"pngBase64": [png base64EncodedStringWithOptions:0], @"width": @(bitmap.pixelsWide), @"height": @(bitmap.pixelsHigh) }, nil);
       }];
     } else { finish(cb, ctx, nil, @"unknown native operation"); }

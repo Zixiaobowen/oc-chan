@@ -20,11 +20,11 @@ const limits = Object.freeze({ totalMs: 1200000, buildMs: 600000, startupMs: 300
 const options = {}
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index]
-  if (!['--fault', '--out', '--scenario', '--sparkle-phase', '--hermes-cli'].includes(key) || !process.argv[index + 1] || Object.hasOwn(options, key)) throw new Error('Usage: node scripts/smoke-renderer.mjs [--scenario all|notifications|topology|marketplace|collectors|sidebar|updates|schedules] [--hermes-cli ABSOLUTE_PATH] [--sparkle-phase available|no-update|error] [--fault fixture|ipc] [--out NEW_DIRECTORY]')
+  if (!['--fault', '--out', '--scenario', '--sparkle-phase', '--hermes-cli'].includes(key) || !process.argv[index + 1] || Object.hasOwn(options, key)) throw new Error('Usage: node scripts/smoke-renderer.mjs [--scenario all|notifications|topology|marketplace|collectors|events|sidebar|updates|schedules] [--hermes-cli ABSOLUTE_PATH] [--sparkle-phase available|no-update|error] [--fault fixture|ipc] [--out NEW_DIRECTORY]')
   options[key] = process.argv[index + 1]
 }
 const scenario = options['--scenario'] ?? 'all', fault = options['--fault'] ?? null
-assert(['all', 'notifications', 'topology', 'marketplace', 'collectors', 'sidebar', 'updates', 'schedules'].includes(scenario), 'Unknown smoke scenario')
+assert(['all', 'notifications', 'topology', 'marketplace', 'collectors', 'events', 'sidebar', 'updates', 'schedules'].includes(scenario), 'Unknown smoke scenario')
 assert(fault === null || scenario === 'all' && ['fixture', 'ipc'].includes(fault), 'Unknown or incompatible fault')
 const hermesCli = options['--hermes-cli']
 assert(!hermesCli || scenario === 'schedules' && path.isAbsolute(hermesCli), '--hermes-cli requires the schedules scenario and an absolute launcher path')
@@ -95,7 +95,7 @@ async function processes() {
 class Instance {
   constructor(label) { this.label = label; this.stopping = false; this.exited = false; this.evidence = { label }; result.runs.push(this.evidence) }
   async build(settingsSeed, recovery = false, resumeInstance = null) {
-    this.keep = !recovery && !['collectors', 'updates', 'schedules'].includes(scenario)
+    this.keep = !recovery && !['collectors', 'events', 'updates', 'schedules'].includes(scenario)
     const env = { ...process.env, OC_CHAN_HEADLESS: '1', OC_CHAN_SMOKE: '1', OC_CHAN_HOME: manifest.home, OC_CHAN_ACCEPTANCE_RECOVERY: recovery ? '1' : '0' }
     if (sparkleFeed) { env.OC_CHAN_SPARKLE_TEST_FEED_URL = sparkleFeed.url; env.OC_CHAN_SPARKLE_TEST_PUBLIC_KEY = sparkleFeed.publicKey }
     delete env.OC_CHAN_ACCEPTANCE_SETTINGS
@@ -226,7 +226,7 @@ try {
   await capture('startup')
   const exercised = await stage('real-wk-scenarios', limits.scenarioMs, () => exerciseSmoke({ main: current.driver, renderer: current.renderer, manifest, record, capture, fault, scenario, feed, sparkle: sparkleFeed?.expectation, scheduleStores }))
   assert(!fault, `Injected ${fault} fault did not fail its mandatory assertion`)
-  if (!['collectors', 'updates', 'schedules'].includes(scenario)) {
+  if (!['collectors', 'events', 'updates', 'schedules'].includes(scenario)) {
     assert(exercised?.settings && Object.keys(exercised.settings).length, 'Scenario omitted expected persisted settings')
     const bytes = await boundedFile(path.join(current.instance, 'profile/settings.json'), limits.settingsBytes)
     const saved = JSON.parse(bytes.toString('utf8'))

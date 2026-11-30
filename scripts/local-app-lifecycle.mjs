@@ -190,8 +190,9 @@ async function assertOwnerHeld(pid, filename, root) {
   }
   requireThat(found, `launcher 未持有本实例 owner 文件：${filename}`)
 }
-export async function registerDevelopmentInstance({ root, instance, resume = false }) {
+export async function registerDevelopmentInstance({ root, instance, resume = false, validateResume }) {
   requireThat(!registeredOwnerHandle && typeof resume === 'boolean', '一个 launcher 只能登记一个开发实例')
+  requireThat(!resume || typeof validateResume === 'function', '恢复实例前必须验证开发构建')
   root = await workspace(root); instancePath(root, instance)
   const directoryInfo = await realDirectory(instance)
   requireThat(directoryInfo.uid === process.getuid() && !(directoryInfo.mode & 0o077), '开发实例必须是当前用户的私有目录')
@@ -212,6 +213,8 @@ export async function registerDevelopmentInstance({ root, instance, resume = fal
       const stopped = await boundedFile(path.join(instance, 'stopped.json'), 8192), evidence = JSON.parse(stopped.bytes.toString('utf8'))
       requireThat(stopped.info.uid === process.getuid() && !(stopped.info.mode & 0o077) && evidence.schema === 1 && JSON.stringify(evidence.owner) === JSON.stringify(previous.owner) && Number.isSafeInteger(evidence.stopped_at_ms), '缺少与旧owner精确匹配的真实排空证据，保留实例')
       await assertInactive(instance, root, process.pid)
+      // Keep the original owner and drain receipt intact until the build is usable.
+      await validateResume()
     }
     const filename = path.join(instance, resume ? `.owner-next-${process.pid}` : ownerName)
     handle = await open(filename, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)

@@ -1,8 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { EvidenceLog, Distribution, until } from './core.mjs'
 import { gunzipSync } from 'node:zlib'
 
@@ -97,5 +101,135 @@ test('cancelled waits stop before evaluating another condition', async () => {
   const waiting = until(() => { calls++; controller.abort(new Error('cancelled measurement')); return false }, { signal: controller.signal, interval: 1 })
   await assert.rejects(waiting, /cancelled measurement/)
   assert.equal(calls, 1)
+})
+
+const run = promisify(execFile)
+const compare = fileURLToPath(new URL('./compare.mjs', import.meta.url))
+
+async function comparisonFixture(t) {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'occhan-frozen-comparison-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const candidate = path.join(root, 'candidate'), baseline = path.join(root, 'baseline')
+  const output = path.join(root, 'result'), launches = path.join(root, 'launches')
+  const shared = 'scripts/performance/shared.ts', original = 'export const workload = 32\n'
+  const git = async (cwd, ...args) => (await run('git', args, { cwd, timeout: 10_000 })).stdout.trim()
+  await mkdir(path.join(candidate, 'scripts/performance'), { recursive: true })
+  await git(candidate, 'init', '--quiet')
+  await writeFile(path.join(candidate, '.gitattributes'), `${shared} text eol=lf\n`)
+  await writeFile(path.join(candidate, shared), original)
+  await writeFile(path.join(candidate, 'scripts/performance/run.mjs'), `
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+const options = Object.fromEntries(process.argv.slice(2).flatMap((value, index, args) => index % 2 ? [] : [[value.slice(2), args[index + 1]]]))
+const label = path.basename(process.cwd())
+await appendFile(process.env.OC_TEST_COMPARE_LAUNCHES, label + '\\n')
+const source = await readFile(path.join(process.env.OC_CHAN_COMPARE_CANDIDATE, ${JSON.stringify(shared)}))
+const sha256 = createHash('sha256').update(source).digest('hex')
+const run = {
+  viewport: { width: 800, height: 600, devicePixelRatio: 1 }, settingsObserved: { theme: 'light' },
+  workload: { measuredSeconds: 1, sources: [{ file: 'shared.ts', sha256 }] }, workloadExecuted: { written: 32 },
+  fixtureDiscovery: { sessions: 32, processes: 4 }, counters: { expected: 32, read: 32, published: 32, received: 32, committed: 32 },
+  latencyMs: { eventToCommit: {} }, collectionMs: {}, traffic: {}, inputToNextCommitMs: {}, interactionRoundTripMs: {}
+}
+await mkdir(options.out)
+await writeFile(path.join(options.out, 'result.json'), JSON.stringify({ complete: true, host: { arch: process.arch, memoryBytes: 1 }, options, runs: [run] }))
+if (label === process.env.OC_TEST_COMPARE_MUTATE_AT) {
+  const baseline = process.env.OC_TEST_COMPARE_BASELINE
+  if (process.env.OC_TEST_COMPARE_REWRITE_EOL === '1') {
+    const filename = path.join(baseline, ${JSON.stringify(shared)})
+    await writeFile(filename, (await readFile(filename, 'utf8')).replaceAll('\\n', '\\r\\n'))
+    // Normalize the index entry and refresh its stat cache without changing the working bytes.
+    execFileSync('git', ['add', '--', ${JSON.stringify(shared)}], { cwd: baseline })
+    execFileSync('git', ['--no-optional-locks', 'diff-files', '--quiet'], { cwd: baseline })
+    execFileSync('git', ['--no-optional-locks', 'diff-index', '--cached', '--quiet', 'HEAD'], { cwd: baseline })
+  } else {
+    const commit = process.env.OC_TEST_COMPARE_SWITCH_COMMIT
+    if (commit) execFileSync('git', ['checkout', '--quiet', '--detach', commit], { cwd: baseline })
+    else await writeFile(path.join(baseline, 'scripts/performance/new source.ts'), 'untracked')
+  }
+}
+`)
+  await git(candidate, 'add', '.')
+  const author = ['-c', 'user.name=Comparison Test', '-c', 'user.email=compare@example.invalid']
+  await git(candidate, ...author, 'commit', '--quiet', '--no-gpg-sign', '-m', 'reviewed source')
+  const commit = await git(candidate, 'rev-parse', 'HEAD')
+  await git(candidate, ...author, 'commit', '--quiet', '--no-gpg-sign', '--allow-empty', '-m', 'same files, different commit')
+  const sameTreeCommit = await git(candidate, 'rev-parse', 'HEAD')
+  await git(candidate, 'worktree', 'add', '--quiet', '--detach', baseline, commit)
+  const launch = (env = {}) => run(process.execPath, [compare, '--baseline-root', baseline, '--baseline-commit', commit,
+    '--candidate-root', candidate, '--out', output], {
+    cwd: root, timeout: 30_000, env: { ...process.env, OC_TEST_COMPARE_LAUNCHES: launches, OC_TEST_COMPARE_BASELINE: baseline, ...env }
+  })
+  return { baseline, candidate, output, launches, shared, original, git, launch, commit, sameTreeCommit }
+}
+
+test('comparison rejects an unfrozen baseline before either measurement launches', async t => {
+  const cases = [
+    ['staged with restored working bytes', /Baseline index or worktree contains tracked changes/, async f => {
+      await writeFile(path.join(f.baseline, f.shared), 'staged change')
+      await f.git(f.baseline, 'add', f.shared)
+      await writeFile(path.join(f.baseline, f.shared), f.original)
+    }],
+    ['unstaged', /Baseline index or worktree contains tracked changes/, async f => {
+      await writeFile(path.join(f.baseline, f.shared), 'working change')
+    }],
+    ['assume-unchanged with a working change', /Baseline index hides worktree changes/, async f => {
+      await f.git(f.baseline, 'update-index', '--assume-unchanged', f.shared)
+      await writeFile(path.join(f.baseline, f.shared), 'hidden working change')
+    }],
+    ['untracked source', /Baseline contains relevant untracked source files/, async f => {
+      await writeFile(path.join(f.baseline, 'scripts/performance/new source.ts'), 'untracked')
+    }],
+    ['attached branch at the expected commit', /separately prepared detached worktree/, async f => {
+      await f.git(f.baseline, 'checkout', '--quiet', '-b', 'attached-baseline')
+    }],
+    ['same tree at the wrong commit', /Reviewed baseline commit changed/, async f => {
+      await f.git(f.baseline, 'checkout', '--quiet', '--detach', f.sameTreeCommit)
+    }]
+  ]
+  for (const [name, failure, mutate] of cases) await t.test(name, async t => {
+    const f = await comparisonFixture(t)
+    await mutate(f)
+    await assert.rejects(f.launch(), failure)
+    await assert.rejects(lstat(f.launches), { code: 'ENOENT' })
+    await assert.rejects(lstat(f.output), { code: 'ENOENT' })
+  })
+})
+
+test('comparison rechecks baseline commit and cleanliness after each stage', async t => {
+  for (const stage of ['baseline', 'candidate']) await t.test(stage, async t => {
+    const f = await comparisonFixture(t)
+    const env = { OC_TEST_COMPARE_MUTATE_AT: stage }
+    if (stage === 'baseline') env.OC_TEST_COMPARE_SWITCH_COMMIT = f.sameTreeCommit
+    await assert.rejects(f.launch(env), stage === 'baseline' ? /Reviewed baseline commit changed/ : /Baseline contains relevant untracked source files/)
+    assert.equal(await readFile(f.launches, 'utf8'), stage === 'baseline' ? 'baseline\n' : 'baseline\ncandidate\n')
+    await assert.rejects(lstat(path.join(f.output, 'comparison.json')), { code: 'ENOENT' })
+  })
+})
+
+test('comparison detects a byte change in baseline source even when Git treats its line endings as clean', async t => {
+  const f = await comparisonFixture(t)
+  await assert.rejects(f.launch({ OC_TEST_COMPARE_MUTATE_AT: 'baseline', OC_TEST_COMPARE_REWRITE_EOL: '1' }), /Baseline source changed after the baseline stage/)
+  assert.equal(await readFile(path.join(f.baseline, f.shared), 'utf8'), f.original.replaceAll('\n', '\r\n'))
+  assert.equal(await readFile(f.launches, 'utf8'), 'baseline\n')
+})
+
+test('comparison accepts a dirty candidate and records its actual shared source and workload', async t => {
+  const f = await comparisonFixture(t)
+  const modified = `${f.original}// candidate change\n`
+  await writeFile(path.join(f.candidate, f.shared), modified)
+  await mkdir(path.join(f.baseline, 'out'))
+  await writeFile(path.join(f.baseline, 'out', 'generated.sample'), 'generated')
+  await f.launch()
+  assert.equal(await readFile(f.launches, 'utf8'), 'baseline\ncandidate\n')
+  const report = JSON.parse(await readFile(path.join(f.output, 'comparison.json'), 'utf8'))
+  assert.equal(report.baselineProvenance.commit, f.commit)
+  assert.match(report.candidateProvenance.status, / M scripts\/performance\/shared\.ts/)
+  const sha256 = createHash('sha256').update(modified).digest('hex')
+  assert.equal(report.candidateProvenance.files.find(file => file.path === f.shared).sha256, sha256)
+  assert.deepEqual(report.alignedRuns.map(({ expectedEvents, workload }) => [expectedEvents, workload.sources[0].sha256]), [[32, sha256]])
+  assert.deepEqual(report.order, ['baseline', 'candidate'])
 })
 
