@@ -6,7 +6,7 @@
 
 ## 运行
 
-需要 Apple Silicon Mac、Rust 1.99（`rust-toolchain.toml` 固定）、Node.js 22.12+（建议24）、npm，以及包含 macOS 26+ SDK 的 Xcode Command Line Tools。原生玻璃和验收驱动的系统要求不等于较旧 macOS 已验收；WKWebView 使用系统 WebKit，不打包 Chromium。
+需要 Apple Silicon Mac、Rust 1.99（`rust-toolchain.toml` 固定）、Node.js 26.15.1（`.node-version` 固定）、npm，以及包含 macOS 26+ SDK 的 Xcode Command Line Tools。原生玻璃和验收驱动的系统要求不等于较旧 macOS 已验收；WKWebView 使用系统 WebKit，不打包 Chromium。
 
 ```sh
 npm ci
@@ -225,7 +225,7 @@ macOS 上可由用户级 LaunchAgent 在登录期间定时执行 `node scripts/g
 
 ### 月度技术栈检查
 
-[Monthly technology review](../.github/workflows/technology-review.yml) 在默认分支启用后，于每月 1 日 02:23 UTC（北京时间 10:23）由 GitHub Actions 触发，也可从 Actions 手动运行。它查询 npm 直接依赖、Cargo 工作区在 Apple Silicon macOS 上的直接运行和构建依赖、Rust 工具链、CI 的 Node.js LTS 主版本及 Sparkle，并用 npm audit 和 RustSec 核对两个锁文件。CI 的 Node.js 配置使用滚动主版本，候选记录 LTS 主线变化。
+[Monthly technology review](../.github/workflows/technology-review.yml) 在默认分支启用后，于每月 1 日 02:23 UTC（北京时间 10:23）由 GitHub Actions 触发，也可从 Actions 手动运行。它查询 npm 直接依赖、Cargo 工作区在 Apple Silicon macOS 上的直接运行和构建依赖、Rust 工具链、CI 的 Node.js LTS 主版本及 Sparkle，并用 npm audit 和 RustSec 核对两个锁文件。CI 的 Node.js 配置固定完整版本，候选记录 LTS 主线变化。
 
 每次生成 `technology-review.json`，保存源码提交、已核对的输入 SHA-256、各来源的实际结果和 `candidates`。每项候选包含当前值、目标版本或公告 ID、官方来源、关联清单和稳定 ID。报告依次列出安全公告、维护公告、兼容版本更新和跨兼容版本更新。`0.x` 的次版本变化按跨兼容版本处理。上游查询失败时，报告保留可用候选和失败原因。输入盘点失败时，报告记录失败原因，候选为空。两种情况均返回 `incomplete` 和退出码 `1`。输入在扫描期间变化时，本轮候选失效。无效的输出路径或写入错误返回 `2`。Actions 产物保留 90 天，需要后续查证的报告应随任务回执保全。
 

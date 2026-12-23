@@ -86,7 +86,7 @@ Hermes 按计划执行任务。采集数据与任务配置保留在本机，应�
 
 ## 开发
 
-使用 **Rust 1.99（仓库固定工具链）、Node.js 22.12+（建议 24）**、npm，以及包含 macOS 26 或更新 SDK 的 Xcode Command Line Tools。Rust 核心由 **Tauri 2** 承载，**React 19** 界面运行于 macOS WKWebView，3D 使用 Three.js、2D 使用 React Flow。以下命令在仓库根目录执行；默认启动真实隐藏的 Tauri 应用，不显示桌面窗口：
+使用 **Rust 1.99、Node.js 26.15.1（仓库固定工具链）**、npm，以及包含 macOS 26 或更新 SDK 的 Xcode Command Line Tools。Rust 核心由 **Tauri 2** 承载，**React 19 / TypeScript 7** 界面运行于 macOS WKWebView，3D 使用 Three.js、2D 使用 React Flow。以下命令在仓库根目录执行；默认启动真实隐藏的 Tauri 应用，不显示桌面窗口：
 
 ```sh
 npm ci

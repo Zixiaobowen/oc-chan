@@ -121,12 +121,12 @@ export function technologyInputs(root) {
   const buildFile = '.github/workflows/build.yml'
   const nodeLines = [...read(buildFile).toString('utf8').matchAll(/^[ \t]+node-version:[ \t]*([^\r\n#]+?)[ \t]*(?:#[^\r\n]*)?\r?$/gm)]
   const nodeVersions = new Set(nodeLines.map(([, value]) => {
-    const major = /^(['"]?)([1-9]\d{0,2})\1$/.exec(value)?.[2]
-    if (!major) throw new Error('Build workflow must pin Node.js to a numeric major line')
-    return major
+    const version = /^(['"]?)([1-9]\d{0,2}(?:\.\d+\.\d+)?)\1$/.exec(value)?.[2]
+    if (!version) throw new Error('Build workflow must pin Node.js to a numeric major or exact version')
+    return version
   }))
-  if (nodeVersions.size !== 1) throw new Error('Build workflow must configure one consistent Node.js major line')
-  add('node', 'node', [...nodeVersions][0], [buildFile])
+  if (nodeVersions.size !== 1) throw new Error('Build workflow must configure one consistent Node.js version')
+  add('node', 'node', [...nodeVersions][0].split('.')[0], [buildFile])
 
   return { components: [...components.keys()].sort().map(key => components.get(key)), hashes }
 }

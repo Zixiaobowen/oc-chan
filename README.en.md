@@ -86,7 +86,7 @@ Settings → App updates offers **Every release** (default) and **LTS only**. Bo
 
 ## Development
 
-Use **Rust 1.99 (pinned by the repository), Node.js 22.12+ (24 recommended)**, npm, and Xcode Command Line Tools with the macOS 26 SDK or later. **Tauri 2** hosts the Rust core and the **React 19** interface in macOS WKWebView; Three.js renders 3D and React Flow renders 2D topology. Run these commands from the repository root. The default starts a real hidden Tauri application without displaying a desktop window:
+Use **Rust 1.99 and Node.js 26.15.1 (pinned by the repository)**, npm, and Xcode Command Line Tools with the macOS 26 SDK or later. **Tauri 2** hosts the Rust core and the **React 19 / TypeScript 7** interface in macOS WKWebView; Three.js renders 3D and React Flow renders 2D topology. Run these commands from the repository root. The default starts a real hidden Tauri application without displaying a desktop window:
 
 ```sh
 npm ci

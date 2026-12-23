@@ -42,7 +42,7 @@ const rules = [
   [/^src\/shared\//, ['diagnostics', 'views', 'navigation'], ['core', 'host'], '前后端DTO契约'],
   [/^scripts\/probes\/wk\//, ['performance', 'install'], ['host'], '独立WKWebView探针与原生验收驱动'],
   [/^scripts\/bundled-licenses\.ts$/, ['packaging'], [], '前端打包许可证'],
-  [/^(?:package(?:-lock)?\.json|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|tsconfig\.json|vite\.config\.ts)$/, all, allRust, '依赖与跨语言构建契约变更'],
+  [/^(?:\.node-version|package(?:-lock)?\.json|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|tsconfig\.json|vite\.config\.ts)$/, all, allRust, '依赖与跨语言构建契约变更'],
   [/^crates\/oc-core\/src\/(?:io(?:\/|\.rs)|http(?:\/|\.rs)|resources\.rs|error\.rs|lib\.rs|worker(?:\/|\.rs)|bin\/|model\/|process\.rs)/, [], ['core', 'host'], '共享IO、worker与DTO及直接宿主调用方'],
   [/^crates\/oc-core\/src\/agents\//, [], ['agents', 'monitor', 'tern'], 'Agent采集及调度、导航调用方'],
   [/^crates\/oc-core\/src\/schedules\//, [], ['schedules', 'events', 'monitor'], '任务采集及事件、调度调用方'],
@@ -98,7 +98,7 @@ export function selectTests(files, fullReason, removedFiles = []) {
     rule[1].forEach(group => suites[group].forEach(item => selected.add(item))); rule[2].forEach(item => rust.add(item)); reasons.add(rule[3])
   }
   if (rust.has('core')) for (const key of [...rust]) if (key !== 'core' && rustSuites[key].package === 'oc-core') rust.delete(key)
-  const rendererSmoke = files.some(file => removed.has(file) && retiredRules.some(([pattern]) => pattern.test(file)) || !/\.test\.(?:ts|mjs)$/.test(file) && /^(?:src\/|src-tauri\/|native\/|crates\/|plugins\/|plugin-market\/|resources\/|scripts\/(?:smoke|develop|build-app|build-plugin-market-rust|build-marketplace-fixtures|rust-dependencies\.mjs$|probes\/wk\/)|(?:package(?:-lock)?\.json|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|tsconfig\.json|vite\.config\.ts)$|\.github\/workflows\/)/.test(file))
+  const rendererSmoke = files.some(file => removed.has(file) && retiredRules.some(([pattern]) => pattern.test(file)) || !/\.test\.(?:ts|mjs)$/.test(file) && /^(?:src\/|src-tauri\/|native\/|crates\/|plugins\/|plugin-market\/|resources\/|scripts\/(?:smoke|develop|build-app|build-plugin-market-rust|build-marketplace-fixtures|rust-dependencies\.mjs$|probes\/wk\/)|(?:\.node-version|package(?:-lock)?\.json|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|tsconfig\.json|vite\.config\.ts)$|\.github\/workflows\/)/.test(file))
   return { tests: [...selected].sort(), rust: [...rust].sort(), reasons: [...reasons].sort(), rendererSmoke }
 }
 export function validateTestCoverage(files) {

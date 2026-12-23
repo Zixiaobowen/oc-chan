@@ -112,6 +112,7 @@ test('marketplace fixtures and WK probes select their real consumers', () => {
   assert.throws(() => selectTests(['scripts/probes/unknown/run.mjs']), /未配置测试映射/)
   assert.throws(() => selectTests(['scripts/build-marketplace-unknown.mjs']), /未配置测试映射/)
   assert.equal(selectTests(['rust-toolchain.toml']).rendererSmoke, true)
+  assert.deepEqual(selectTests(['.node-version']), selectTests(['rust-toolchain.toml']))
 })
 
 

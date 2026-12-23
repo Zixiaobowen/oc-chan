@@ -268,25 +268,25 @@ function addCargo(target, root, gap) {
 }
 
 async function addTypeScript(target, root, capture, gap) {
-  const { default: ts } = await import('typescript')
+  const { parseSync } = await import('vite')
   const candidates = new Set(nulPaths(git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])))
   const exists = file => relativeFile(file) && (capture.manifest.has(file) || candidates.has(file) && Boolean(repoFile(root, file)))
   for (const file of capture.manifest.keys()) {
     if (!/\.tsx?$/.test(file)) continue
     const contents = new TextDecoder('utf-8', { fatal: true }).decode(readSource(root, capture, file))
-    const ast = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest, false)
-    for (const statement of ast.statements) {
-      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue
-      const literal = statement.moduleSpecifier
-      if (!literal || !ts.isStringLiteral(literal) || !/^\.{1,2}(?:\/|$)/.test(literal.text)) continue
-      const specifier = literal.text
+    const { program } = parseSync(file, contents)
+    for (const statement of program.body) {
+      if (!['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(statement.type)) continue
+      const literal = statement.source
+      if (typeof literal?.value !== 'string' || !/^\.{1,2}(?:\/|$)/.test(literal.value)) continue
+      const specifier = literal.value
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).replace(/\/$/, '')
       let matches = []
       if (exists(resolved)) matches = [resolved]
       else if (resolved.endsWith('.js')) matches = ['.ts', '.tsx'].map(extension => resolved.slice(0, -3) + extension).filter(exists)
       else if (!path.posix.extname(resolved)) matches = ['.ts', '.tsx', '/index.ts', '/index.tsx'].map(suffix => resolved + suffix).filter(exists)
-      const { line } = ast.getLineAndCharacterOfPosition(literal.getStart(ast))
-      const source = { path: file, line: line + 1, specifier }
+      const line = contents.slice(0, literal.start).split(/\r\n|[\r\n\u2028\u2029]/).length
+      const source = { path: file, line, specifier }
       if (matches.length !== 1) { gap({ code: 'UNRESOLVED_IMPORT', ...source, candidates: matches }); continue }
       target.edge(target.node(`file:${file}`), target.node(`file:${matches[0]}`), 'imports', 'source-anchor', source)
     }

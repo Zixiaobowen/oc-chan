@@ -59,7 +59,7 @@ test('a partial review preserves advisory tasks and imports each update once wit
   } }
   write('package.json', JSON.stringify(manifest))
   write('package-lock.json', JSON.stringify(lock))
-  write('.github/workflows/build.yml', "        node-version: '24'\n")
+  write('.github/workflows/build.yml', "        node-version: '24.1.2'\n")
   write('resources/sparkle.json', '{"version":"2.10.1"}\n')
   git(['add', '--', 'package.json', 'package-lock.json', '.github/workflows/build.yml', 'resources/sparkle.json'])
   git(['commit', '--quiet', '--no-gpg-sign', '-m', 'Technology review fixture'])
