@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <strong>See your Mac's agents, scheduled tasks, and system status.</strong>
+  <strong>Follow agent work, task cards, and deliveries by project on your Mac.</strong>
 </p>
 
-<p align="center">macOS · Apple Silicon · Rust / Tauri / React · Local monitoring and task management</p>
+<p align="center">macOS · Apple Silicon · Rust / Tauri / React · Local agent work board</p>
 
 <p align="center">
   <a href="#features">Features</a> ·
@@ -22,9 +22,13 @@
   <a href="#documentation">Documentation</a>
 </p>
 
-When you run several agents and background tasks at once, OC Chan gives you one desktop window to find their working directories and sessions, check task status, and inspect your Mac's resource usage.
+When you run several agents and background tasks at once, OC Chan brings local project progress, task cards, and sessions into one desktop window.
 
 ## Features
+
+### Follow work by project
+
+The Project board opens on startup and groups local task cards into color-coded project lanes. Work starts on the left, moves through progress and review in the center, and appears on the right when complete. The board follows task-card updates. Open a stage to page through longer lists, or select a card to inspect its objective, handoff, artifacts, and acceptance criteria in the side panel. The panel links to the full task card. Observed agent sessions without a current card match can be viewed separately.
 
 ### See how agents work together
 
@@ -41,6 +45,14 @@ View launchd, cron, OMP, and Hermes tasks together, filtering by type, scope, st
 In Scheduled tasks, choose New task and enter its name, schedule, and instructions. New tasks start paused by default. Open a task to pause, resume, or confirm deletion. Changes use the installed Hermes CLI and its default profile. launchd, crontab, and OMP tasks are available for read-only inspection.
 
 Open a task to read its instructions, script or command, arguments, working directory, model, and raw schedule configuration, where supplied by its source. Configuration and execution history refresh independently. Task bodies are read locally on demand, excluded from periodic snapshots, events, and redacted diagnostics, and never executed.
+
+### Inspect cross-project task cards and agent handoffs
+
+Task cards shows locally published tasks, with project, status and content filters. Open a card to inspect its objective, acceptance criteria, parent and child tasks, dependencies, Goal/Graph node instances and handoffs. Plans, research, agents and scheduled jobs can publish and update independent or shared tasks through the [task card CLI and v1 contract (Chinese)](docs/task-cards.md). OC Chan periodically reads the actual documents.
+
+Switch to Canvas to explore parent-child relationships and prerequisites. Pan, zoom, or select a node to open its details. Both views share filters and the selected task.
+
+Enter an absolute project root on the Task cards page to find `oc-task-cards` and `.oc-task-cards`, or enter an existing `task-cards` directory directly. OC Chan saves the path and combines the results in Task cards and Project board. The Task cards page shows the current default directory. Development instances use isolated directories. Clear the scan path to return to the default source.
 
 ### Add system monitoring when you need it
 

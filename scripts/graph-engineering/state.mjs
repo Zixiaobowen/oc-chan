@@ -5,6 +5,8 @@ const scope = {
   'tern-hidden': '隐藏 WKWebView 内的 2D 菜单、键盘焦点、无头拒绝与实例回收', 'tern-foreground': '同次可见交互的 Tern 前台窗口、会话、标签和分屏身份',
   'collectors-hidden': '隐藏 WKWebView 实测采集来源、分区、重试恢复及实例回收',
   'events-hidden': '隐藏 WKWebView 实测事件分页重试、键盘焦点及实例回收',
+  'project-board-hidden': '隐藏 WKWebView 实测项目泳道、分页、详情焦点、状态刷新及实例回收',
+  'task-cards-hidden': '隐藏 WKWebView 实测任务卡文件、交接与刷新、画布双宽度、IPC 拒绝及实例回收',
   'handoff-view': '实际任务交接页面中的展开、状态及本地引用',
   'package-size': '同一已核对 arm64 构建的应用、Tern helper、ZIP 和 DMG 大小',
   'local-app-gate': '检查当时各已登记工作树中提交门禁扫描的副本', 'local-app-cleanup': '该工作树本次操作列出的应用和实例，生产者未提供源码摘要',

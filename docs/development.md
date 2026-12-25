@@ -45,11 +45,17 @@ npm run smoke:renderer -- --scenario notifications --out /tmp/oc-chan-notificati
 npm run smoke:renderer -- --scenario topology --out /tmp/oc-chan-topology-new
 npm run smoke:renderer -- --scenario sidebar --out /tmp/oc-chan-sidebar-new
 npm run smoke:renderer -- --scenario schedules --out /tmp/oc-chan-schedules-new
+npm run smoke:renderer -- --scenario task-cards --out /tmp/oc-chan-task-cards-new
+npm run smoke:renderer -- --scenario project-board --out /tmp/oc-chan-project-board-new
 ```
 
 当前 `scripts/smoke-renderer.mjs` 复用真实开发启动器，驱动隐藏且非 key 的 WKWebView 窗口，操作实际 React 页面、保存截图，并验证退出与实例清理。`--out` 必须指向全新证据目录。`all` 覆盖完整场景，各专项按实际脚本选择行为；不能用场景名称代替行为证据。报告保留 `nativeVisibleWindowAcceptance: false`，是否通过以实际运行证据为准。
 
 `schedules` 验收定时任务页及配置详情：读取隔离 Hermes 配置中的长正文、工作目录和模型，检查 1280×860 / 880×640 的正文宽度、配置与历史独立刷新、任务切换、关闭与离页释放。传入 `--hermes-cli <启动器绝对路径>` 时，也通过真实界面新增、恢复、暂停并删除任务，同时读取隔离任务库核对结果。提供能在独立 `HOME` 和 `HERMES_HOME` 中运行的 Hermes CLI。验收不启动该任务库的调度器。退出时核对本次实例已回收。
+
+`task-cards` 验收在独立 profile 发布真实 JSON 任务卡，检查空目录、无效文件提示、跨项目与独立任务筛选、父子关系跳转、缺失依赖、节点实例交接、扩展字段、原子替换后的刷新、画布在 1280 和 880 两档窗口宽度的交互，以及 IPC 权限边界。Graph Engineering 使用 `task-cards-hidden` 读取同次文件与交接、画布及 IPC 拒绝三个阶段的实测证据，并核对独立实例回收。任务卡发布方式及字段见[任务卡 v1 契约](task-cards.md)。
+
+`project-board` 使用独立目录里的真实任务卡，检查项目泳道、阶段长列表、详情焦点、完整任务卡直达和状态刷新，在默认与最小宽度保存截图。Graph Engineering 使用 `project-board-hidden` 读取同次实测与回收证据。
 
 验收 driver 使用真实 WKWebView 的 DOM、JavaScript 与 React 提交探针，截图及输入仍走实际宿主。总截止20分钟、构建10分钟、启动5分钟、场景6分钟、重启1分钟；其他分阶段预算以当前脚本为准。`--fault fixture|ipc` 仅用于 `all` 的故障验收。失败保存 `result.json`、日志与已捕获截图并返回非零。
 
@@ -167,6 +173,7 @@ node scripts/graph-engineering.mjs query --behavior tern.2d-navigation
 | `tern-hidden` | 真实隐藏 WKWebView 的 OMP 菜单、外部点击、键盘焦点、无头跳转拒绝和实例回收。 |
 | `collectors-hidden` | 真实隐藏 WKWebView 中的来源清单、四个分区、重试失败和恢复，并回读本次实例与夹具回收。 |
 | `events-hidden` | 真实分页失败后按 Enter 重试，等待时保留原页和焦点，完成原请求后将焦点移到刷新操作。 |
+| `task-cards-hidden` | 真实隐藏 WKWebView 中的任务卡文件及交接、刷新、画布两档宽度交互、IPC 权限拒绝及实例回收。`canvasWidthsVerified:true` 表示画布阶段通过且记录了 1280 和 880 两档宽度。 |
 | `tern-foreground` | 同次授权可见操作的 observation、Swift verify 和指定 Tern 窗口 inspect，核对前台 PID、窗口、会话、标签及分屏。 |
 | `local-app-gate` | 扫描时已登记工作树内门禁覆盖的副本，保留路径或扫描错误。 |
 | `local-app-cleanup` | `cleanup:local` 应用模式报告中实际移除的具体项。该生产者按工作树标识操作，跳过 `source-snapshot`。 |

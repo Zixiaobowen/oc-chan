@@ -42,7 +42,7 @@ export async function exerciseMarketplace({ ui, main, renderer, feed, thorough =
     assert.equal(await ui.evaluate(`Array.from(document.querySelectorAll('.sidebar nav > .nav-item')).some(element => ['系统监控','System monitor'].includes(element.querySelector('span')?.textContent))`), false)
     await ui.click($('.sidebar-toggle'))
     await ui.dom('uninstalled topbar has one Plugins entry and no system page', `Array.from(document.querySelectorAll('.topbar-tabs button')).filter(button => ['插件','Plugins'].includes(button.getAttribute('aria-label'))).length === 1 && !Array.from(document.querySelectorAll('.topbar-tabs button')).some(button => ['系统监控','System monitor','插件市场','Plugin marketplace'].includes(button.getAttribute('aria-label')))`)
-    await ui.navigate('本机概览', 'Overview')
+    await ui.navigate('项目看板', 'Project board')
     await ui.navigate('插件', 'Plugins')
     await ui.dom('uninstalled topbar opens plugin management', `!!${action('install')}`)
     await ui.click($('.sidebar-toggle'))
@@ -123,8 +123,9 @@ export async function exerciseMarketplace({ ui, main, renderer, feed, thorough =
     return { version: state.item.installedVersion, realCollectorMetrics: state.system, requests: feed.requests() }
   })
   await ui.stage('marketplace-disabled-retains-installed-snapshot', async () => {
-    await ui.navigate('本机概览', 'Overview')
-    await ui.dom('installed system contribution has real data', `${$('.health-panel')} && ${$('.uptime-number')}?.textContent !== '—'`)
+    await ui.navigate('系统监控', 'System monitor')
+    const memory = $('.system-view .chart-panel:nth-child(2) .chart-value')
+    await ui.dom('installed system page displays real memory data', `!!${$('.system-view .machine-strip')} && /[0-9]/.test(${memory}?.textContent ?? '')`)
     await ui.evaluate('window.desktopSettings.update({plugins:{system:false}})')
     await ui.expect('disabled plugin drains its collector', async () => {
       const info = await ui.info(), plugin = info.plugins.find(plugin => plugin.id === 'system')
@@ -133,7 +134,7 @@ export async function exerciseMarketplace({ ui, main, renderer, feed, thorough =
     const current = await ui.evaluate(item)
     assert.equal(current.installed, true)
     assert.equal(current.enabled, false)
-    await ui.dom('disabling collection retains its rendered snapshot', `${$('.health-panel')} && ${$('.uptime-number')}?.textContent !== '—'`)
+    await ui.dom('disabling collection retains its rendered snapshot', `!!${$('.system-view .machine-strip')} && /[0-9]/.test(${memory}?.textContent ?? '')`)
     await ui.evaluate('window.desktopSettings.update({plugins:{system:true}})')
     await ready(ui, '1.1.0')
     return { installedContributionRetained: true, collectorStopped: true, collectionResumed: true }

@@ -47,6 +47,12 @@ pub fn validate_target(target: &NavigationTarget, snapshot: &MonitorSnapshot) ->
         let second = navigation.read().unwrap().unwrap(); assert_eq!(second.target.page(), AppPage::Events);
         navigation.acknowledge(second.sequence).unwrap(); assert!(navigation.read().unwrap().is_none());
     }
+    #[test] fn task_cards_page_can_be_navigated() {
+        let target = serde_json::from_str::<NavigationTarget>(r#"{"kind":"page","page":"task-cards"}"#).unwrap();
+        assert_eq!(target.page(), AppPage::TaskCards);
+        assert_eq!(serde_json::to_value(&target).unwrap(), serde_json::json!({"kind":"page","page":"task-cards"}));
+        validate_target(&target, &MonitorSnapshot::default()).unwrap();
+    }
     #[test] fn missing_object_is_not_navigation_evidence() {
         assert!(validate_target(&NavigationTarget::Agent { id:"a".into(), identity:"[]".into() }, &MonitorSnapshot::default()).is_err());
         assert!(serde_json::from_str::<NavigationTarget>(r#"{"kind":"page","page":"agents","url":"https://example.org"}"#).is_err());

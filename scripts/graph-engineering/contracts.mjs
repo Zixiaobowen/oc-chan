@@ -100,6 +100,8 @@ export const checks = Object.freeze({
   'tern-hidden': ['exitCode', 'runtime', 'agentId', 'menuOpen', 'rejection', 'outsideClick', 'escapeRestoresAgent', 'shiftF10', 'tabDismisses', 'nativeVisibleWindowAcceptance'],
   'collectors-hidden': ['exitCode', 'sectionCount', 'sourceCount', 'errorShown', 'recovered', 'lateRejectionIgnored', 'nativeVisibleWindowAcceptance'],
   'events-hidden': ['exitCode', 'oldPageRetained', 'focusRetained', 'retrySucceeded', 'nativeVisibleWindowAcceptance'],
+  'project-board-hidden': ['exitCode', 'grouped', 'boundedStages', 'focusRestored', 'liveStage', 'fitsWindow', 'nativeVisibleWindowAcceptance'],
+  'task-cards-hidden': ['exitCode', 'cards', 'sharedProjectCard', 'invalidFileVisible', 'handoffUpdated', 'pauseAndAutomaticRefresh', 'rejectedRequests', 'canvasWidthsVerified', 'nativeVisibleWindowAcceptance'],
   'handoff-view': ['expandedTask', 'planLinkOpened', 'evidenceLinkOpened', 'historyLabeled'],
   'package-size': ['buildId', 'appBytes', 'helperBytes', 'zipBytes', 'dmgBytes'],
   'local-app-gate': ['exitCode', 'scanPassed', 'scanFailed', 'appCount'],

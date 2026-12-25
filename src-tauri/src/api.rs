@@ -14,3 +14,15 @@ include!("commands.rs");
 pub fn permits(view: View, command: &str) -> bool {
     COMMANDS.iter().any(|(name, windows)| *name == command && windows & view.mask() != 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_card_list_is_main_only() {
+        assert!(permits(View::Main, "task_cards_list"));
+        assert!(!permits(View::Tray, "task_cards_list"));
+        assert!(!permits(View::Recovery, "task_cards_list"));
+    }
+}

@@ -9,6 +9,7 @@ pub const COMMANDS: &[(&str, u8)] = &[
     ("monitor_manage_schedule", 1),
     ("monitor_events", 1), ("monitor_cancel_events", 1), ("monitor_navigation", 1),
     ("monitor_acknowledge_navigation", 1),
+    ("task_cards_list", 1),
     ("diagnostics_generate", 1), ("diagnostics_copy", 1), ("diagnostics_save", 1), ("diagnostics_cancel", 1),
     ("settings_snapshot", 3), ("settings_update", 1), ("settings_retry_geometry", 1),
     ("settings_preview_glass", 1), ("settings_update_login_item", 1),

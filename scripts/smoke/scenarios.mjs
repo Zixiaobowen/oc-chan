@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { constants } from 'node:fs'
-import { lstat, open, realpath } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath, rename, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,6 +12,7 @@ import { exerciseMarketplace, verifyMarketplaceRestart } from './marketplace-sce
 import { boundedFile } from './main-probe.mjs'
 import { exerciseSidebar, verifySidebarRestart } from './sidebar-scenarios.mjs'
 import { exerciseScheduleManagement } from './schedule-management.mjs'
+import { exerciseProjectBoard } from './project-board-scenarios.mjs'
 
 const WAIT_MS = 8_000
 const RPC_MS = 5_000
@@ -368,7 +369,7 @@ async function exerciseScheduleDetails({ ui, renderer, manifest, capture }) {
     await select(other)
     assert.equal(await ui.evaluate('document.querySelector(".schedule-configuration-fields").textContent.includes(' + JSON.stringify(manifest.taskDetail.prompt) + ')'), false)
     for (let cycle = 0; cycle < 8; cycle++) {
-      await ui.navigate('本机概览', 'Overview')
+      await ui.navigate('项目看板', 'Project board')
       await ui.dom('leaving releases configuration DOM', '!document.querySelector(".schedule-configuration")')
       await ui.navigate('定时任务', 'Scheduled tasks')
       await ui.dom('return reloads selected configuration', 'document.querySelector(".schedule-configuration")?.getAttribute("aria-busy") === "false" && !!document.querySelector(".schedule-configuration-fields")')
@@ -376,14 +377,310 @@ async function exerciseScheduleDetails({ ui, renderer, manifest, capture }) {
     await closeTask(ui, other)
     await ui.click('document.querySelector(".schedule-toolbar input")')
     await renderer.selectAll(); await renderer.key('Backspace', 'Backspace')
-    await ui.navigate('本机概览', 'Overview')
+    await ui.navigate('项目看板', 'Project board')
     return { jobId: id, widths: [1280, 880], independentHistory: true, reopenCycles: 8 }
+  })
+}
+
+async function exerciseTaskCardCanvas({ ui, renderer, capture }) {
+  const canvas = $('[data-task-view="canvas"]')
+  const list = $('[data-task-view="list"]')
+  const card = id => $(`button[data-task-graph-card="${id}"]`)
+  const edge = (kind, from, to) => $(`path[data-task-edge="${kind}"][data-from="${from}"][data-to="${to}"]`)
+  const parent = edge('parent', 'release', 'research')
+  const dependency = edge('dependency', 'collect', 'research')
+  const unresolved = edge('dependency', 'missing-input', 'research')
+  const missing = $('[data-task-graph-missing="missing-input"]')
+  const isolated = $('[data-task-graph-isolated]')
+  const viewport = $('[data-task-graph-viewport]')
+  const zoom = direction => $(`[data-task-zoom="${direction}"]`)
+  const zoomValue = `parseFloat(${$('[data-task-graph-zoom]')}?.textContent ?? '')`
+  const setSearch = async query => {
+    await ui.click($('.task-card-toolbar input[type="search"]'))
+    await renderer.selectAll()
+    await renderer.text(query)
+  }
+  const clearSearch = async () => {
+    await ui.evaluate(`${$('.task-card-caption .text-button')}.focus()`)
+    await ui.key('Enter', 'Enter', 36)
+    await ui.dom('clearing the shared search restores the relationship graph', `${$('.task-card-toolbar input[type="search"]')}?.value === '' && !!${parent} && !!${dependency}`)
+  }
+  await ui.stage('task-card-canvas', async () => {
+    await renderer.resize(1280, 860)
+    await ui.click($('[data-task-card=research]'))
+    await ui.dom('existing list selection opens research', '!!document.querySelector("[data-task-detail=research]")')
+    await ui.click(canvas)
+    await ui.dom('canvas preserves the selected card and uses graph buttons', `${canvas}?.getAttribute('aria-pressed') === 'true' && !!${card('research')} && !!${card('collect')} && !!${card('release')} && !!document.querySelector('[data-task-detail=research]')`)
+    await ui.dom('three directed real fixture edges, including unresolved dependency', `document.querySelectorAll('path[data-task-edge]').length === 3 && [${parent}, ${dependency}, ${unresolved}].every(path => path?.getAttribute('d') && path.getAttribute('marker-end')) && !!${missing}`)
+    await ui.dom('selected research highlights its incident edges', `[${parent}, ${dependency}, ${unresolved}].every(path => path?.getAttribute('data-active') === 'true')`)
+    await ui.dom('long task titles fit their canvas nodes and inspector', `(() => {
+      const node = ${card('research')}; const detail = document.querySelector('[data-task-detail=research]');
+      return node.querySelector('strong').textContent.length > 80 && node.scrollHeight <= node.clientHeight + 1 && detail.scrollWidth <= detail.clientWidth + 1;
+    })()`)
+    await capture('task-card-canvas-1280')
+    await ui.click(list)
+    await ui.dom('returning to list preserves selection', `${list}?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-task-card=research]')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('[data-task-detail=research]')`)
+    await ui.click(canvas)
+    await ui.key('Escape', 'Escape', 53)
+    await ui.dom('Escape closes the existing selection and focuses its canvas button', `!document.querySelector('.task-card-detail') && document.activeElement === ${card('research')}`)
+    await ui.dom('isolated task hidden by default while edges exist', `${isolated}?.type === 'checkbox' && !${isolated}.checked && !${card('independent')}`)
+    await ui.click(isolated)
+    await ui.dom('isolated task becomes a selectable graph button', `${isolated}.checked && !!${card('independent')} && document.querySelectorAll('path[data-task-edge]').length === 3`)
+    await ui.click(isolated)
+    await ui.dom('isolated task can be hidden again', `!${isolated}.checked && !${card('independent')}`)
+    await setSearch('Collect samples')
+    await ui.dom('filtered canvas contains direct neighbors only', `document.querySelectorAll('button[data-task-graph-card]').length === 2 && !!${card('collect')} && !!${card('research')} && !${card('release')} && !${card('independent')} && !${missing} && document.querySelectorAll('path[data-task-edge]').length === 1 && !!${dependency}`)
+    await ui.evaluate(`${card('research')}.focus()`)
+    await ui.key('Enter', 'Enter', 36)
+    await ui.dom('keyboard opens a direct neighbor outside the filter', `!!document.querySelector('[data-task-detail=research] .task-card-note') && ${dependency}?.getAttribute('data-active') === 'true'`)
+    await ui.key('Escape', 'Escape', 53)
+    await ui.dom('closing the inspector returns keyboard focus to its graph button', `!document.querySelector('.task-card-detail') && document.activeElement === ${card('research')}`)
+    await clearSearch()
+    await setSearch('Independent task')
+    await ui.dom('isolated matching card remains discoverable when no edges match', `document.querySelectorAll('button[data-task-graph-card]').length === 1 && !!${card('independent')} && !document.querySelector('path[data-task-edge]')`)
+    await clearSearch()
+    await renderer.resize(880, 640)
+    await ui.dom('native viewport has settled at the narrow size', 'Math.abs(innerWidth - 880) <= 2 && Math.abs(innerHeight - 640) <= 2')
+    await ui.frames()
+    await ui.click(zoom('fit'))
+    await ui.dom('fit sets a positive zoom and the graph viewport stays inside the narrow page', `(() => {
+      const viewport = ${viewport};
+      const main = document.querySelector('.main-content');
+      const rect = viewport?.getBoundingClientRect();
+      return ${zoomValue} > 0 && Math.abs(innerWidth - 880) <= 2 && rect?.width > 0 && rect.right <= innerWidth + 1 && main.scrollWidth <= main.clientWidth + 1;
+    })()`)
+    const fitted = await ui.evaluate(zoomValue)
+    const fittedWidth = await ui.evaluate(`${card('collect')}.getBoundingClientRect().width`)
+    await ui.dom('fit starts at the viewport origin', `${viewport}.scrollLeft === 0 && ${viewport}.scrollTop === 0`)
+    await ui.click(zoom('in'))
+    await ui.dom('zooming in enlarges the actual graph nodes', `${zoomValue} > ${fitted} && ${card('collect')}.getBoundingClientRect().width > ${fittedWidth}`)
+    const enlarged = await ui.evaluate(zoomValue)
+    await ui.click(zoom('out'))
+    await ui.dom('zooming out reduces the displayed zoom', `${zoomValue} < ${enlarged}`)
+    await ui.click(isolated)
+    await ui.dom('isolated task available at narrow width', `!!${card('independent')}`)
+    for (let step = 0; step < 12 && await ui.evaluate(`!${zoom('in')}.disabled`); step++) {
+      await ui.click(zoom('in'))
+    }
+    await ui.dom('enlarged graph overflows its own native scrolling viewport', `(() => {
+      const element = ${viewport};
+      return element.clientWidth > 0 && element.clientHeight > 0 && (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight);
+    })()`)
+    await ui.evaluate(`(() => {
+      const element = ${viewport};
+      element.scrollIntoView({ block: 'center', behavior: 'instant' }); element.scrollTo(0, 0);
+      return true;
+    })()`)
+    const dragPoint = await ui.dom('a visible canvas background can start a drag', `(() => {
+      const element = ${viewport}; const rect = element.getBoundingClientRect();
+      const x = rect.left + 8, y = rect.top + 100;
+      const hit = document.elementFromPoint(x, y);
+      return hit && element.contains(hit) && !hit.closest('button') ? { x, y } : false;
+    })()`)
+    await renderer.mouse('down', dragPoint.x, dragPoint.y)
+    try {
+      await renderer.mouse('drag', dragPoint.x, dragPoint.y - 55)
+      await ui.dom('native mouse drag pans the oversized graph', `${viewport}.hasAttribute('data-dragging') && ${viewport}.scrollTop > 0`)
+    } finally {
+      await renderer.mouse('up', dragPoint.x, dragPoint.y - 55)
+    }
+    await ui.dom('releasing the pointer ends panning', `!${viewport}.hasAttribute('data-dragging')`)
+    await ui.click(isolated)
+    await ui.click(zoom('fit'))
+    await ui.dom(`fit restores ${fitted}% zoom`, `${zoomValue} === ${fitted}`)
+    await ui.dom('fit resets the viewport scroll', `${viewport}.scrollLeft === 0 && ${viewport}.scrollTop === 0`)
+    await capture('task-card-canvas-880')
+    await renderer.resize(1280, 860)
+    return { widths: [1280, 880], directedEdges: 3, unresolvedNode: true, filteredDirectNeighbors: true, isolation: true, keyboardFocusReturn: true, preservedSelection: true, zoomAndScroll: true }
+  })
+  await ui.click(list)
+  await ui.dom('list restored for remaining smoke assertions', 'document.querySelectorAll("[data-task-card]").length === 4 && !document.querySelector(".task-card-detail")')
+}
+
+async function exerciseTaskCards({ ui, renderer, capture }) {
+  await ui.navigate('任务卡', 'Task cards')
+  await ui.stage('task-cards-real-files-and-handoff', async () => {
+    const directory = path.join((await ui.info()).profile, 'task-cards')
+    await ui.dom('missing directory is an observed empty catalog', `document.querySelector('.task-card-directory')?.textContent.includes(${JSON.stringify(directory)}) && !!document.querySelector('.task-cards-empty')`)
+    await mkdir(directory, { mode: 0o700 })
+    const card = (id, title, project_ids, depends_on, extra = {}) => ({ schema_version: 1, id, title, objective: `Goal for ${title}`, acceptance_criteria: ['Verify the actual artifact'], status: 'pending', project_ids, depends_on, ...extra })
+    const research = card('research', '跨项目研究：' + '跨项目任务验收与执行交接'.repeat(10), ['console', 'platform'], ['collect', 'missing-input'], {
+      parent_id: 'release', priority: 'P1', status: 'reviewing', revision: 2,
+      node_instances: [{ id: 'goal.research.1', goal_run_id: 'goal-2026', graph_revision: 3, node_id: 'review', iteration: 1, task_revision: 2,
+        handoff: { run_id: 'run-a', task_revision: 2, verified: ['sample v3 verified'], next_action: '核对版本 abc123', checkpoint_ref: 'artifact:review-v3' }, resolved_inputs: [{ task_id: 'collect', run_id: 'run-collect', artifact_id: 'samples', version: 'v3' }] },
+        { goal_run_id: 'other-goal', graph_revision: 1, node_id: 'verify', iteration: 2, task_revision: 2, handoff: { next_action: 'Other goal check' }, resolved_inputs: [] }],
+      metadata: { unknown_future_field: { value: 'preserved' }, exact_integer: 'EXACT_INT', exact_decimal: 'EXACT_DECIMAL' }
+    })
+    const serialize = item => JSON.stringify(item).replace('"EXACT_INT"', '9007199254740993').replace('"EXACT_DECIMAL"', '0.100000000000000001')
+    for (const item of [research, card('collect', 'Collect samples with a long title for cross-project verification of independently gathered evidence', ['console'], [], { status: 'completed' }), card('release', 'Release goal', ['platform'], []), card('independent', 'Independent task', [], [])]) {
+      await writeFile(path.join(directory, `${item.id}.json`), serialize(item), { flag: 'wx', mode: 0o600 })
+    }
+    await writeFile(path.join(directory, 'invalid.json'), '{broken', { flag: 'wx', mode: 0o600 })
+    await ui.click('document.querySelector(".task-card-refresh")')
+    await ui.dom('four real cards and invalid-file warning', 'document.querySelectorAll("[data-task-card]").length === 4 && !!document.querySelector(".task-card-issues")')
+    await capture('task-cards-collection')
+    const root = path.join(path.dirname(directory), 'project workspace')
+    const source = path.join(root, '示例项目', 'output', 'oc-task-cards')
+    await mkdir(source, { recursive: true, mode: 0o700 })
+    await writeFile(path.join(source, 'local.json'), serialize(card('local', 'Project entry', ['console'], ['collect'])), { flag: 'wx', mode: 0o600 })
+    await writeFile(path.join(source, 'collect.json'), serialize(card('collect', 'Duplicate project copy', [], [])), { flag: 'wx', mode: 0o600 })
+    for (const [id, ...segments] of [['cached', '.nx', 'cache'], ['checkout', '.worktree', 'branch'], ['nightly', 'output', 'nightly']]) {
+      const artifactSource = path.join(root, ...segments, 'oc-task-cards')
+      await mkdir(artifactSource, { recursive: true, mode: 0o700 })
+      await writeFile(path.join(artifactSource, `${id}.json`), serialize(card(id, 'Generated project copy', [], [])), { flag: 'wx', mode: 0o600 })
+    }
+    const projectInput = 'document.querySelector("[data-task-project-path]")'
+    const applyPath = async value => {
+      await ui.evaluate(`(() => {
+        const input = ${projectInput};
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`)
+      await ui.click('document.querySelector("[data-task-project-apply]")')
+    }
+    await applyPath(root)
+    await ui.dom('nested project source joins global cards without generated copies', `document.querySelectorAll('[data-task-card]').length === 5 && !!document.querySelector('[data-task-card=local]') && !document.querySelector('[data-task-card=cached], [data-task-card=checkout], [data-task-card=nightly]') && document.querySelector('[data-task-directories]')?.textContent.includes(${JSON.stringify(source)})`)
+    await ui.dom('project root is stored locally', `localStorage.getItem('oc.taskCards.projectPath') === ${JSON.stringify(root)}`)
+    await ui.dom('duplicate ID reported and global card retained', `document.querySelector('.task-card-issues')?.textContent.includes('Duplicate task ID') && document.querySelector('[data-task-card=collect]')?.textContent.includes('Collect samples')`)
+    await ui.click('document.querySelector("[data-task-directories] summary")')
+    await capture('task-project-source')
+    const directSource = path.join(root, '.worktree', 'published tasks', 'task-cards')
+    await mkdir(directSource, { recursive: true, mode: 0o700 })
+    await writeFile(path.join(directSource, 'published.json'), serialize(card('published', 'Shared publisher card', ['console'], [])), { flag: 'wx', mode: 0o600 })
+    await applyPath(directSource)
+    await ui.dom('explicit task-cards directory is read alongside the isolated default', `document.querySelectorAll('[data-task-card]').length === 5 && !!document.querySelector('[data-task-card=published]') && document.querySelector('[data-task-directories]')?.textContent.includes(${JSON.stringify(directSource)}) && document.querySelector('.task-card-directory code')?.textContent === ${JSON.stringify(directory)}`)
+    await ui.click('document.querySelector("[data-task-directories] summary")')
+    await ui.dom('direct source path is visible when expanded', `document.querySelector('[data-task-directories]').open && document.querySelector('[data-task-directory]').textContent === ${JSON.stringify(directSource)}`)
+    await capture('task-cards-direct-source')
+    await applyPath(path.dirname(directSource))
+    await ui.dom('an unmatched project path explains the empty scan', `document.querySelectorAll('[data-task-card]').length === 4 && !document.querySelector('[data-task-directories]') && [...document.querySelectorAll('.task-card-directory')].some(node => /没有找到任务卡目录|No task card directories found/.test(node.textContent))`)
+    await ui.click('document.querySelector("[data-task-project-reset]")')
+    await ui.dom('clearing project removes only project cards', `${projectInput}.value === '' && !localStorage.getItem('oc.taskCards.projectPath') && document.querySelectorAll('[data-task-card]').length === 4 && !document.querySelector('[data-task-card=local]')`)
+    await exerciseTaskCardCanvas({ ui, renderer, capture })
+    const setProject = async value => ui.evaluate(`(() => { const select = document.querySelector('.task-card-filter select'); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+    await setProject('project:platform')
+    await ui.dom('cross-project card appears once in platform filter', 'document.querySelectorAll("[data-task-card]").length === 2 && !!document.querySelector("[data-task-card=research]")')
+    await setProject('unassigned')
+    await ui.dom('independent card is filterable', 'document.querySelectorAll("[data-task-card]").length === 1 && !!document.querySelector("[data-task-card=independent]")')
+    await setProject('project:console')
+    await ui.dom('shared card appears in console filter', 'document.querySelectorAll("[data-task-card]").length === 2 && !!document.querySelector("[data-task-card=research]")')
+    await ui.click('document.querySelector("[data-task-card=research]")')
+    await ui.dom('research details show missing reference and handoff', 'document.querySelector("[data-task-detail=research] .card-nodes")?.textContent.includes("abc123") && document.querySelector(".card-unavailable-ref")?.textContent.includes("missing-input")')
+    for (const [width, height] of [[1280, 860], [880, 640]]) {
+      await renderer.resize(width, height)
+      await ui.dom('task card detail fits available width', `(() => { const main = document.querySelector('.main-content'); const detail = document.querySelector('.task-card-detail'); return Math.abs(innerWidth - ${width}) <= 2 && main.scrollWidth <= main.clientWidth + 1 && detail.scrollWidth <= detail.clientWidth + 1; })()`)
+      await ui.evaluate('document.querySelector(".card-nodes").scrollIntoView({block:"start",behavior:"instant"})')
+      await capture(`task-card-handoff-${width}`)
+    }
+    await ui.click('document.querySelector("[data-task-field=metadata] summary")')
+    await ui.dom('unrecognized extension fields retain exact integer and decimal values', `(() => { const text = document.querySelector('[data-task-field=metadata] .card-field-content')?.textContent ?? ''; return ['preserved','9007199254740993','0.100000000000000001'].every(value => text.includes(value)); })()`)
+    await ui.click('document.querySelector("[data-task-field=original-json] summary")')
+    await ui.dom('original JSON preserves every source literal', `document.querySelector('[data-task-field=original-json] pre')?.textContent === ${JSON.stringify(serialize(research))}`)
+    await ui.click('document.querySelector("[data-task-field=original-json] summary")')
+    await ui.click('Array.from(document.querySelectorAll(".card-relation-link")).find(el => el.textContent.includes("Release goal"))')
+    await ui.dom('cross-project parent outside filter opens by ID', '!!document.querySelector("[data-task-detail=release] .task-card-note")')
+    await ui.click('Array.from(document.querySelectorAll(".card-relation-link")).find(el => el.textContent.includes("跨项目研究"))')
+    await ui.dom('reverse child relation returns to selected card', '!!document.querySelector("[data-task-detail=research]")')
+    const firstNode = `Array.from(document.querySelectorAll('.card-node-instance')).find(node => node.querySelector('h4').textContent.includes('goal-2026 / review'))`
+    const otherNode = `Array.from(document.querySelectorAll('.card-node-instance')).find(node => node.querySelector('h4').textContent.includes('other-goal / verify'))`
+    await ui.click(`(${firstNode}).querySelector('[data-task-field=resolved_inputs] summary')`)
+    await ui.click(`(${otherNode}).querySelector('[data-task-field=handoff] summary')`)
+    await ui.dom('distinct node instances have independent expansion state', `(${firstNode}).querySelector('[data-task-field=resolved_inputs]').open && !(${otherNode}).querySelector('[data-task-field=handoff]').open`)
+    const updated = { ...research, status: 'completed', node_instances: [research.node_instances[1], { ...research.node_instances[0], handoff: { ...research.node_instances[0].handoff, next_action: '交接完成 abc123' } }] }
+    const temp = path.join(directory, '.update')
+    await writeFile(temp, serialize(updated), { flag: 'wx', mode: 0o600 })
+    await rename(temp, path.join(directory, 'research.json'))
+    await ui.click('document.querySelector(".task-card-refresh")')
+    await ui.dom('atomic producer replacement refreshes same selected card', 'document.querySelector("[data-task-detail=research] .card-nodes")?.textContent.includes("交接完成 abc123")')
+    await ui.dom('reordered nodes preserve expansion by ID or instance tuple', `(${firstNode}).querySelector('[data-task-field=resolved_inputs]').open && !(${otherNode}).querySelector('[data-task-field=handoff]').open && document.querySelector('.card-node-instance h4').textContent.includes('other-goal / verify')`)
+    await ui.key('Escape', 'Escape', 53)
+    await ui.dom('Escape closes details', '!document.querySelector(".task-card-detail")')
+    await ui.click('document.querySelector(".task-card-toolbar input")')
+    await renderer.text('Independent task')
+    await ui.dom('combined filters show empty results', '!!document.querySelector(".task-cards-empty") && !document.querySelector("[data-task-card]")')
+    await ui.click('document.querySelector(".task-card-caption .text-button")')
+    await ui.dom('clear filters restores all four cards', 'document.querySelectorAll("[data-task-card]").length === 4')
+    const setStatus = async value => ui.evaluate(`(() => { const select = document.querySelectorAll('.task-card-filter select')[1]; select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+    await setStatus('completed')
+    await ui.dom('status filter shows completed cards', 'document.querySelectorAll("[data-task-card]").length === 2')
+    await setStatus('')
+    await ui.click('document.querySelector("[data-task-card=research]")')
+    await ui.click('document.querySelector(".page-actions button")')
+    await ui.dom('display pause disables task-card refresh', 'document.querySelector(".task-card-refresh").getAttribute("aria-disabled") === "true" && !!document.querySelector(".pause-note")')
+    const extra = card('scheduled', 'New scheduled research', ['platform'], [])
+    await writeFile(path.join(directory, 'scheduled.json'), JSON.stringify(extra), { flag: 'wx', mode: 0o600 })
+    await ui.dom('paused catalog stays unchanged', 'document.querySelectorAll("[data-task-card]").length === 4')
+    await ui.navigate('项目看板', 'Project board')
+    await ui.navigate('任务卡', 'Task cards')
+    await ui.dom('paused catalog and selection survive navigation', 'document.querySelectorAll("[data-task-card]").length === 4 && !!document.querySelector("[data-task-detail=research]")')
+    await ui.click('document.querySelector(".page-actions button")')
+    await ui.dom('resume reads new card', 'document.querySelectorAll("[data-task-card]").length === 5 && !!document.querySelector("[data-task-card=scheduled]")')
+    const revised = { ...extra, title: 'Scheduled research updated' }
+    await writeFile(temp, JSON.stringify(revised), { flag: 'wx', mode: 0o600 })
+    await rename(temp, path.join(directory, 'scheduled.json'))
+    await ui.dom('polling reads external changes without manual refresh', 'document.querySelector("[data-task-card=scheduled]")?.textContent.includes("Scheduled research updated")')
+    await ui.key('Escape', 'Escape', 53)
+    await ui.dom('selected card closes after navigation', '!document.querySelector(".task-card-detail")')
+    // Delay one real IPC reply to make a refresh overlap deterministic. The
+    // second refresh must read a newly published document before the poll interval.
+    await ui.evaluate(`(() => {
+      const api = window.taskCards;
+      let release; const gate = new Promise(resolve => { release = resolve; });
+      const state = { entered: false, ready: false, release() { window.taskCards = api; delete window.__ocHeldCardReply; release(); } };
+      window.__ocHeldCardReply = state;
+      window.taskCards = Object.freeze({ list: async () => {
+        if (state.entered) return api.list();
+        state.entered = true; const value = await api.list(); state.ready = true; await gate; return value;
+      } });
+      return true;
+    })()`)
+    try {
+      const globalRefresh = 'document.querySelector(\'[aria-label="全局刷新"], [aria-label="Refresh all"]\')'
+      await ui.click(globalRefresh)
+      await ui.dom('genuine older read completed but delivery is held', 'window.__ocHeldCardReply?.ready === true')
+      const latest = { ...revised, title: 'Scheduled research explicitly refreshed' }
+      await writeFile(temp, JSON.stringify(latest), { flag: 'wx', mode: 0o600 })
+      await rename(temp, path.join(directory, 'scheduled.json'))
+      await ui.click(globalRefresh)
+      await ui.evaluate('window.__ocHeldCardReply.release()')
+      await ui.dom('explicit refresh rereads after held older response', 'document.querySelector("[data-task-card=scheduled]")?.textContent.includes("Scheduled research explicitly refreshed")', 3000)
+    } finally {
+      await ui.evaluate('window.__ocHeldCardReply?.release()')
+    }
+    await renderer.resize(1280, 860)
+    return { cards: 5, widths: [1280, 880], sharedProjectCard: true, invalidFileVisible: true, handoffUpdated: true, pauseAndAutomaticRefresh: true }
   })
 }
 
 export async function exerciseSmoke({ main, renderer, manifest, record, capture, fault, scenario = 'all', feed, sparkle, scheduleStores }) {
   assert.ok(fault == null || fault === 'fixture' || fault === 'ipc', 'unknown smoke fault')
   const ui = controls({ main, renderer, record, capture })
+  if (['all', 'project-board'].includes(scenario)) {
+    await exerciseProjectBoard({ ui, renderer, capture, manifest })
+    if (scenario === 'project-board') return {}
+  }
+  if (scenario === 'task-cards') {
+    await exerciseTaskCards({ ui, renderer, capture })
+    await ui.stage('task-cards-ipc-boundaries', async () => {
+      const owner = (await ui.info()).windows.find(item => item.view === 'main').owner
+      const failures = [await denied(renderer, 'task_cards_list', 0), await denied(renderer, 'task_cards_list', owner, { directory: '/tmp' })]
+      failures.push(await denied(renderer, 'task_cards_list', owner, {}, JSON.stringify('00000000-0000-4000-8000-000000000000')))
+      await main.host('ensure-tray')
+      const tray = main.view('tray')
+      const trayState = await ui.expect('tray receives its own committed owner', async () => {
+        const value = (await ui.info()).windows.find(item => item.view === 'tray')
+        return value?.committed ? value : false
+      }, 20000)
+      failures.push(await denied(tray, 'task_cards_list', trayState.owner))
+      return { rejectedRequests: failures.length, failures }
+    })
+    return {}
+  }
+  if (scenario === 'all') {
+    await exerciseTaskCards({ ui, renderer, capture })
+    await ui.navigate('项目看板', 'Project board')
+  }
   if (scenario === 'updates') {
     assert(sparkle && ['available', 'no-update', 'error'].includes(sparkle.expectedPhase), 'Expected Sparkle feed phase is required')
     await ui.navigate('设置', 'Settings')
@@ -446,7 +743,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
       if (!fixtureAgent) return false;
       return {
         sections: Object.fromEntries(['agents','schedules','system','events'].map(section => [section, {error:snapshot[section].error, lastSuccessAt:snapshot[section].lastSuccessAt, sources:snapshot[section].data.sources.map(source => ({id:source.id,state:source.state}))}])),
-        agent: snapshot.agents.data.agents[0], fixtureAgent, agentCount: snapshot.agents.data.agents.length,
+        agent: fixtureAgent, fixtureAgent, agentCount: snapshot.agents.data.agents.length,
         fixtureAgentCount: snapshot.agents.data.agents.filter(agent => ${JSON.stringify(manifest.agentIds)}.includes(agent.id)).length,
         activeSubagentCount: snapshot.agents.data.activeSubagentCount,
         taskCount: snapshot.schedules.data.jobs.length,
@@ -465,8 +762,8 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     assert.ok(initial.taskCount >= manifest.plistCount + manifest.hermesJobIds.length, 'Fixture jobs must coexist with real system launchd sources')
     assert.deepEqual([...initial.hermesIds].sort(), [...manifest.hermesJobIds].sort())
     assert.ok(initial.cpuCores > 0 && initial.memoryTotal > 0, 'system values must come from a successful real collection')
-    await ui.navigate('本机概览', 'Overview')
-    await ui.dom('overview preserves unknown active count', `${$('.summary-strip button:nth-child(2) strong')}?.textContent === '—'`)
+    await ui.navigate('项目看板', 'Project board')
+    await ui.dom('project board preserves unknown active count', `${$('[data-board-subagents]')}?.textContent === '—'`)
     await ui.navigate('数据来源', 'Data sources')
     const sections = Object.keys(initial.sections)
     let sourceCount = 0
@@ -502,11 +799,11 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
 
 
   await ui.stage('overview-task-and-unsupported-history', async () => {
-    await ui.navigate('本机概览', 'Overview')
-    const preview = await ui.evaluate(`(() => { const row = ${$('.schedule-preview [data-job-id]')}; return { id:row?.dataset.jobId, name:row?.querySelector('strong')?.textContent }; })()`)
-    assert.ok(manifest.hermesJobIds.includes(preview.id), 'fixture overview must expose a known Hermes task')
-    await ui.click($('.schedule-preview .entity-button'))
-    await ui.dom('overview opens the exact task', `${$(DRAWER)}?.dataset.jobId === ${JSON.stringify(preview.id)} && ${$('.schedule-drawer-name')}?.textContent === ${JSON.stringify(preview.name)}`)
+    await ui.navigate('定时任务', 'Scheduled tasks')
+    const row = $(`.schedule-panel [data-job-id=${JSON.stringify(manifest.hermesJobIds[0])}]`)
+    const preview = await ui.dom('fixture schedule row is present', `(() => { const row = ${row}; return row && { id:row.dataset.jobId, name:row.querySelector('strong')?.textContent }; })()`)
+    await ui.click(`${row}.querySelector('button')`)
+    await ui.dom('scheduled tasks opens the exact task', `${$(DRAWER)}?.dataset.jobId === ${JSON.stringify(preview.id)} && ${$('.schedule-drawer-name')}?.textContent === ${JSON.stringify(preview.name)}`)
     await historyPage(ui, 1)
     await closeTask(ui, preview.id)
     const unsupportedId = await ui.evaluate(`${$('.schedule-panel [data-job-id^="launchd:"]')}?.dataset.jobId`)
@@ -635,7 +932,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
   })
 
   await ui.stage('ipc-command-rejection-and-recovery', async () => {
-    await ui.navigate('本机概览', 'Overview')
+    await ui.navigate('项目看板', 'Project board')
     let failure
     try {
       await main.host('fault-command', { targetCommand: 'monitor_snapshot', enabled: true })
@@ -708,7 +1005,7 @@ export async function exerciseSmoke({ main, renderer, manifest, record, capture,
     await ui.click($('input[type="radio"][name="darkTheme"][value="nord"]'))
     await ui.dom('Nord theme save settled', `${$('.settings-list')}?.getAttribute('aria-busy') === 'false' && ${$('input[name="darkTheme"][value="nord"]')}?.checked === true`)
     await ui.key('Escape', 'Escape', 27)
-    await ui.navigate('本机概览', 'Overview')
+    await ui.navigate('项目看板', 'Project board')
     const saved = await ui.evaluate('window.desktopSettings.snapshot()')
     for (const [key, value] of Object.entries(settings)) assert.deepEqual(saved.settings[key], value, `${key} must be genuinely saved, not previewed`)
     assert.equal(saved.resolvedTheme, 'dark')
@@ -785,6 +1082,14 @@ async function exerciseBoundaries({ ui, main, renderer, record }) {
     const failures = []
     failures.push(await denied(renderer, 'monitor_snapshot', 0))
     failures.push(await denied(renderer, 'monitor_snapshot', initial.owner, {}, JSON.stringify('00000000-0000-4000-8000-000000000000')))
+    failures.push(await denied(renderer, 'task_cards_list', 0))
+    failures.push(await denied(renderer, 'task_cards_list', initial.owner, {}, JSON.stringify('00000000-0000-4000-8000-000000000000')))
+    failures.push(await denied(renderer, 'task_cards_list', initial.owner, { directory: '/tmp' }))
+    const cards = await renderer.evaluate(`window.__TAURI_INTERNALS__.invoke('task_cards_list', {owner:${initial.owner},args:{}}, {headers:{'X-OC-Document':window.__OC_DESKTOP_DOCUMENT__}})`)
+    assert.match(cards.directory, /\/task-cards$/)
+    assert(Array.isArray(cards.cards))
+    assert(Array.isArray(cards.issues))
+    assert.equal(typeof cards.truncated, 'boolean')
     failures.push(await denied(renderer, 'settings_update', initial.owner, { impossibleSetting: true }))
     failures.push(await denied(renderer, 'settings_update', initial.owner, { oversized: 'x'.repeat(128 * 1024 + 1) }))
     const accessibility = await renderer.evaluate('window.desktopSettings.accessibilityState()')
@@ -809,6 +1114,7 @@ async function exerciseBoundaries({ ui, main, renderer, record }) {
       }, 20000)
       owners.push(next.owner)
       failures.push(await denied(renderer, 'monitor_snapshot', old))
+      failures.push(await denied(renderer, 'task_cards_list', old))
       assert((await renderer.evaluate('window.monitor.snapshot()')).agents)
       assert.deepEqual(await renderer.evaluate('window.__ocSmokeRendererErrors'), { entries: [], dropped: 0 }, 'Reloaded document error observation is unavailable or captured a renderer exception')
     }
@@ -823,6 +1129,7 @@ async function exerciseBoundaries({ ui, main, renderer, record }) {
     failures.push(await denied(tray, 'monitor_snapshot', owners.at(-1)))
     failures.push(await denied(tray, 'settings_update', trayState.owner, { patch: { appearance: 'dark' } }))
     failures.push(await denied(tray, 'settings_accessibility_state', trayState.owner))
+    failures.push(await denied(tray, 'task_cards_list', trayState.owner))
     failures.push(await denied(tray, 'settings_open_permission_settings', trayState.owner, { target: 'accessibility' }))
     failures.push(await denied(renderer, 'recovery_snapshot', owners.at(-1)))
     for (const view of [renderer, tray]) {

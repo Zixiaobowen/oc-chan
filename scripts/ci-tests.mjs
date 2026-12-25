@@ -8,7 +8,7 @@ import { readSparkleConfig } from './sparkle-sdk.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 export const suites = {
   topology: ['src/renderer/src/agent-topology.test.ts', 'src/renderer/src/agent-topology-3d-layout.test.ts'],
-  views: ['src/renderer/src/view-state.test.ts', 'src/renderer/src/plugin-registry.test.ts', 'src/renderer/src/tray-selection.test.ts'],
+  views: ['src/renderer/src/view-state.test.ts', 'src/renderer/src/plugin-registry.test.ts', 'src/renderer/src/tray-selection.test.ts', 'src/renderer/src/project-board-model.test.ts'],
   navigation: ['src/shared/navigation.test.ts'],
   diagnostics: ['src/shared/diagnostics.test.ts'],
 
@@ -74,6 +74,7 @@ const rules = [
   [/^scripts\/(?:local-delivery|delivery-source|delivery-zip)\.mjs$/, ['delivery', 'packaging', 'install'], [], '交付快照与归档完整性'],
   [/^scripts\/performance\//, ['performance'], [], '资源性能测量工具'],
   [/^scripts\/smoke-renderer\.mjs$|^scripts\/smoke\//, ['performance', 'install'], ['host'], '真实WKWebView验收与隔离夹具'],
+  [/^scripts\/task-cards(?:\.test)?\.py$/, ['ci'], [], '任务卡发布工具与路径分类'],
   [/^scripts\/ci-tests\.mjs$|^\.github\/workflows\//, ['ci', 'versioning'], [], 'CI行为选择与执行门禁'],
   [/^resources\//, ['packaging'], ['host'], '生产原生资源'],
   [/\.md$|^docs\/|^\.impeccable\/|^\.gitignore$|^LICENSE(?:\..*)?$/, [], [], '文档与开发说明']

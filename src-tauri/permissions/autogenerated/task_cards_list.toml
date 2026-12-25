@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-cards-list"
+description = "Enables the task_cards_list command without any pre-configured scope."
+commands.allow = ["task_cards_list"]
+
+[[permission]]
+identifier = "deny-task-cards-list"
+description = "Denies the task_cards_list command without any pre-configured scope."
+commands.deny = ["task_cards_list"]

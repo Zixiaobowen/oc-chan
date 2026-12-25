@@ -270,7 +270,7 @@ export async function exerciseEvents({ ui, main, renderer, capture, appendExecut
       await requestPage(ui, 'next')
       await ui.dom('second next-page failure retains its error', `${$(ROOT)}?.getAttribute('aria-busy') === 'false' && ${$('.event-error')}?.textContent.includes('OC_ACCEPTANCE_REJECTION')`)
       await main.host('fault-command', { targetCommand: 'monitor_events', enabled: false })
-      await ui.navigate('本机概览', 'Overview')
+      await ui.navigate('项目看板', 'Project board')
       await ui.navigate('事件', 'Events')
       assert.deepEqual(await page(ui), original, 'reactivation must refresh the last successful page instead of replaying failed next')
       await requestPage(ui, 'next')

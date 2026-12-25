@@ -18,7 +18,7 @@ test('navigation accepts supported targets and routes them to their visible page
   for (const [target, page] of [
     [agentTarget(agent), 'agents'], [scheduleTarget(job), 'schedules'],
     [{ kind: 'source', section: 'schedules', id: 'hermes-runtime' }, 'sources'],
-    ...['overview', 'agents', 'schedules', 'events', 'system', 'sources', 'plugins', 'settings'].map(page => [{ kind: 'page', page }, page])
+    ...['overview', 'agents', 'schedules', 'task-cards', 'events', 'system', 'sources', 'plugins', 'settings'].map(page => [{ kind: 'page', page }, page])
   ] as const) {
     const parsed = parseNavigationTarget(target)
     assert.deepEqual(parsed, target)

@@ -34,9 +34,6 @@ export interface RendererContribution {
   /** Existing views keep their retained-snapshot behavior when collection is disabled. */
   retainWhenDisabled?: boolean
   Page?: ComponentType<RendererContext>
-  Summary?: ComponentType<RendererContext>
-  Overview?: ComponentType<RendererContext>
-  OverviewAfter?: ComponentType<RendererContext>
   Footer?: ComponentType<RendererContext>
   TrayHeading?: ComponentType<RendererContext>
   TrayFooter?: ComponentType<RendererContext>

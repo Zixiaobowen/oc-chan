@@ -75,7 +75,7 @@ const runResults: Record<NonNullable<ScheduledJob['lastRun']>['result'], [string
   blocked: ['配置阻止执行', 'Blocked by configuration'], unknown: ['结果未确认', 'Result unconfirmed']
 }
 
-export function ScheduleTable({ jobs, onSelect, selectedId, memory }: { jobs: ScheduledJob[]; onSelect: (job: ScheduledJob, trigger: HTMLButtonElement) => void; selectedId?: string | null; memory?: ScrollPosition }) {
+function ScheduleTable({ jobs, onSelect, selectedId, memory }: { jobs: ScheduledJob[]; onSelect: (job: ScheduledJob, trigger: HTMLButtonElement) => void; selectedId?: string | null; memory?: ScrollPosition }) {
   const { language, t } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {

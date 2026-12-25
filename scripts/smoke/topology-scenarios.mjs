@@ -38,9 +38,19 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
     await ui.evaluate(`(() => { const picker = ${$(agentPicker)}; picker.value = ${JSON.stringify(id)}; picker.dispatchEvent(new Event('change', {bubbles:true})); })()`)
     await ui.dom('agent selection opens its task system and exact details', `${$('.agent-inspector')}?.dataset.agentId === ${JSON.stringify(id)} && ${$(taskPicker)}?.value === ${JSON.stringify(expectedTask(id))}`)
   }
+  async function openBoardAgent() {
+    await ui.navigate('项目看板', 'Project board')
+    await ui.click($('.board-unlinked'))
+    const target = $(`.board-list-row[data-board-agent=${JSON.stringify(overviewAgent.id)}]`)
+    const next = $('#project-board-inspector .board-pager button:last-child')
+    for (let page = 0; page < Math.ceil(agents.length / 20) && !await ui.evaluate(`!!${target}`); page++) {
+      if (!await ui.evaluate(`!!${next} && ${next}.getAttribute('aria-disabled') !== 'true'`)) break
+      await ui.click(next)
+    }
+    await ui.click(target)
+  }
   await ui.stage('galaxy-navigation-and-focus', async () => {
-    await ui.navigate('本机概览', 'Overview')
-    await ui.click($('.agent-preview .entity-button'))
+    await openBoardAgent()
     await ui.dom('overview opens the exact agent in 3D', `${$('.agent-inspector')}?.dataset.agentId === ${JSON.stringify(overviewAgent.id)} && !!${$('.topology-3d-webgl')}`)
     await chooseAgent(agent.id)
     await ui.dom('selected agent opens its own task system', `${$(taskPicker)}?.value === ${JSON.stringify(expectedTask(agent.id))}`)
@@ -182,8 +192,7 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
     return { agentId: child.id, input: 'AppKit drag and search', restoredAfterFilter: true }
   })
   await ui.stage('galaxy-agent-inspection', async () => {
-    await ui.navigate('本机概览', 'Overview')
-    await ui.click($('.agent-preview .entity-button'))
+    await openBoardAgent()
     await ui.dom('overview opens its selected agent', `${$('.agent-inspector')}?.dataset.agentId === ${JSON.stringify(overviewAgent.id)}`)
     await chooseAgent(agent.id)
     await ui.dom('galaxy shows the selected fixture OMP agent details', inspectedAgent)
@@ -286,7 +295,7 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
     assert.deepEqual(await labels(), before, 'page navigation must preserve the camera and task selection')
     await ui.click(mode('2D'))
     await ui.dom('2D remains available after galaxy navigation', `!!${$('.react-flow__node')} && !${$('.topology-3d-webgl')}`)
-    await ui.navigate('本机概览', 'Overview')
+    await ui.navigate('项目看板', 'Project board')
     await ui.navigate('协作拓扑', 'Agent topology')
     await ui.dom('chosen 2D mode survives page navigation', `${mode('2D')}?.getAttribute('aria-pressed') === 'true' && !!${$('.react-flow__node')}`)
     await ui.click(mode('3D'))
@@ -328,8 +337,7 @@ export async function exerciseTopology({ ui, renderer, record, agent, overviewAg
   await ui.click(mode('2D'))
   await ui.dom('2D is ready for the existing navigation scenarios', `!!${$('.react-flow__node')} && !${$('.topology-3d-webgl')}`)
   await ui.stage('overview-agent-and-escape-focus', async () => {
-    await ui.navigate('本机概览', 'Overview')
-    await ui.click($('.agent-preview .entity-button'))
+    await openBoardAgent()
     const inspector = `.agent-inspector[data-agent-id=${JSON.stringify(overviewAgent.id)}]`
     await ui.dom('overview opens the exact Agent', `${$(inspector)}?.querySelector('h2')?.textContent === ${JSON.stringify(overviewAgent.name)}`)
     await ui.dom('Agent source retains actual collector provenance', `${$(inspector)}?.textContent.includes(${JSON.stringify(overviewAgent.source)})`)

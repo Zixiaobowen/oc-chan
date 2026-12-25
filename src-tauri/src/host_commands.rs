@@ -13,6 +13,7 @@ use crate::{documents::{Document, Interest}, ipc::{decode, empty, reply}};
 #[derive(Deserialize)] #[serde(rename_all="camelCase", deny_unknown_fields)] struct History { job_id: String, offset: usize }
 #[derive(Deserialize)] #[serde(rename_all="camelCase", deny_unknown_fields)] struct ScheduleDetailInput { job_id: String, identity: String }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Events { query: EventQuery }
+#[derive(Deserialize)] #[serde(rename_all="camelCase", deny_unknown_fields)] struct TaskCards { #[serde(default, deserialize_with="present")] project_path: Option<String> }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Identifier { id: String }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Patch { patch: SettingsPatch }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Preview { #[serde(deserialize_with="nullable")] intensity: Option<f64> }
@@ -77,7 +78,7 @@ impl Host {
         let Frame { owner, args } = decode(body)?;
         let document = self.documents.current(view, owner, key)?;
         let owner_bound = matches!(command, "monitor_schedule_detail" | "monitor_cancel_schedule_detail" | "monitor_schedule_history" | "monitor_cancel_schedule_history" | "monitor_events" | "monitor_cancel_events"
-            | "monitor_manage_schedule" | "monitor_focus_agent_in_tern" | "settings_preview_glass" | "diagnostics_generate" | "diagnostics_copy" | "diagnostics_save" | "diagnostics_cancel");
+            | "monitor_manage_schedule" | "monitor_focus_agent_in_tern" | "task_cards_list" | "settings_preview_glass" | "diagnostics_generate" | "diagnostics_copy" | "diagnostics_save" | "diagnostics_cancel");
         let _owner_task = owner_bound.then(|| document.tasks.token());
         check_cancel(&document.cancel)?;
         if matches!(command, "monitor_cancel_schedule_detail" | "desktop_committed" | "monitor_snapshot" | "monitor_cancel_schedule_history" | "monitor_cancel_events" | "monitor_navigation"
@@ -129,6 +130,12 @@ impl Host {
                 reply(&result?) },
             "monitor_cancel_events" => { document.events.cancel().await?; reply(&()) },
             "monitor_navigation" => reply(&self.navigation.read()?),
+            "task_cards_list" => {
+                let input: TaskCards = decode(args)?;
+                let result = oc_core::task_cards::list(&self.io, &self.config.profile, input.project_path, &document.cancel).await?;
+                check_cancel(&document.cancel)?;
+                reply(&result)
+            },
             "monitor_acknowledge_navigation" => { let input: Sequence = decode(args)?; self.navigation.acknowledge(input.sequence)?; reply(&()) },
             "diagnostics_generate" => reply(&document.diagnostics.as_ref().ok_or_else(|| Error::invalid("diagnostic owner"))?.generate().await),
             "diagnostics_copy" => { let input: Identifier = decode(args)?; reply(&document.diagnostics.as_ref().ok_or_else(|| Error::invalid("diagnostic owner"))?.copy(&input.id).await) },

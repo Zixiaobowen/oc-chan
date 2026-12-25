@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Activity from 'kubai-icons-react/icons/activity'
 import Bot from 'kubai-icons-react/icons/bot'
 import CalendarClock from 'kubai-icons-react/icons/calendar-clock'
+import Clipboard from 'kubai-icons-react/icons/clipboard'
 import ChevronRight from 'kubai-icons-react/icons/chevron-right'
-import CircleHelp from 'kubai-icons-react/icons/circle-help'
 import Database from 'kubai-icons-react/icons/database'
 import LayoutDashboard from 'kubai-icons-react/icons/layout-dashboard'
 import List from 'kubai-icons-react/icons/list'
@@ -23,7 +23,7 @@ import { GeometrySaveErrors } from './SettingsSaveError'
 import { UpdateNotice } from './UpdateSettings'
 import { useI18n } from './i18n'
 import { CollectionStatus, CollectorError, time } from './components'
-import { navigationPage, parseNavigationTarget, type AppPage, type NavigationIntent, type NavigationTarget } from '../../shared/navigation'
+import { agentTarget, navigationPage, parseNavigationTarget, type AppPage, type NavigationIntent, type NavigationTarget } from '../../shared/navigation'
 import { createScheduleMemory, createTopologyMemory, initialAgentView, initialScheduleView,
   pruneTopologyMemory, reconcileAgentView, reconcileScheduleView, type ScrollPosition } from './view-state'
 import { useSettings } from './settings'
@@ -34,6 +34,10 @@ import { useSystemPlugin } from './marketplace'
 import SystemPluginNotice from './SystemPluginNotice'
 import { isDesktopDocumentVisible, isHeadlessDesktop, scheduleDesktopUpdate } from './desktop-visibility'
 import PluginNavigation from './PluginNavigation'
+import TaskCardsView from './TaskCardsView'
+import { initialTaskCardView } from '../../shared/task-cards'
+import { useTaskCardCatalog } from './use-task-card-catalog'
+import ProjectBoard, { type ProjectBoardView } from './ProjectBoard'
 
 const initial = createEmptySnapshot()
 const marketplacePlugins = monitorPlugins.filter(plugin => plugin.distribution === 'marketplace')
@@ -49,8 +53,9 @@ export default function App() {
   const renderer = useRendererPlugins(plugins, systemInstalled === true)
   const displayTime = (value?: string) => time(value, language)
   const pages = [
-    { id: 'overview', label: t('本机概览', 'Overview'), icon: LayoutDashboard, description: t('Agent、调度任务与系统资源的当前状态。', 'The current state of agents, scheduled tasks and system resources.') },
+    { id: 'overview', label: t('项目看板', 'Project board'), icon: LayoutDashboard, description: t('按项目查看工作进度、关联 Agent 和已完成的产物。', 'Follow project work, linked agents and completed artifacts.') },
     ...monitorPlugins.map(plugin => ({ id: plugin.page.id, label: t(...plugin.page.label), description: t(...plugin.page.description), icon: ({ agents: Bot, schedules: CalendarClock, events: List } as Partial<Record<MonitorSection, typeof Activity>>)[plugin.section] ?? Activity })),
+    { id: 'task-cards', label: t('任务卡', 'Task cards'), icon: Clipboard, description: t('查看跨项目任务、依赖关系及 Agent 交接。', 'Inspect cross-project tasks, dependencies and agent handoffs.') },
     { id: 'plugins', label: t('插件', 'Plugins'), icon: Server, description: t('安装、更新与卸载本机采集插件。', 'Install, update and uninstall local collection plugins.') },
     { id: 'sources', label: t('数据来源', 'Data sources'), icon: Database, description: t('每个数字从哪里来，哪些范围尚不可见。', 'Where each number comes from and what remains outside visibility.') },
     { id: 'settings', label: t('设置', 'Settings'), icon: Settings, description: t('调整外观、文字与桌面行为。', 'Adjust appearance, typography and desktop behavior.') }
@@ -59,6 +64,11 @@ export default function App() {
   const [agentView, setAgentView] = useState(initialAgentView)
   const selectedPlugin = marketplacePlugins.find(plugin => plugin.page.id === page)
   const [scheduleView, setScheduleView] = useState(initialScheduleView)
+  const [taskCardView, setTaskCardView] = useState(initialTaskCardView)
+  const [boardView, setBoardView] = useState<ProjectBoardView>({ query: '', page: 0 })
+  const [taskCardReveal, setTaskCardReveal] = useState<string | null>(null)
+  const clearTaskCardReveal = useCallback(() => setTaskCardReveal(null), [])
+  const [taskCardRefresh, setTaskCardRefresh] = useState(0)
   const [eventView, setEventView] = useState(createEventView)
   const [marketView, setMarketView] = useState<MarketplaceViewState>({ search: '', filter: 'all' })
   const [topologyMemory] = useState(createTopologyMemory)
@@ -161,6 +171,9 @@ export default function App() {
   const [hiddenAt, setHiddenAt] = useState<number | null>(() => isDesktopDocumentVisible() ? null : Date.now())
   const [nativeHidden, setNativeHidden] = useState(() => isHeadlessDesktop() || document.hidden)
   const visible = hiddenAt === null
+  const usesTaskCards = page === 'overview' || page === 'task-cards'
+  const taskCardActive = usesTaskCards && !paused && visible
+  const taskCardData = useTaskCardCatalog(taskCardActive, taskCardRefresh)
   const frozenAt = pausedAt ?? hiddenAt
   const focusUpdates = useRef(false)
   useEffect(() => {
@@ -208,6 +221,11 @@ export default function App() {
   function navigate(next: AppPage) {
     openTarget({ kind: 'page', page: next })
     if (navigation.current?.matches(':popover-open')) navigation.current.hidePopover()
+  }
+  function openTaskCard(id: string) {
+    setTaskCardView(current => ({ ...current, selectedId: id }))
+    setTaskCardReveal(id)
+    navigate('task-cards')
   }
   useLayoutEffect(() => {
     if (!selectedPlugin || !marketSnapshot || installedPlugins.includes(selectedPlugin)) return
@@ -282,7 +300,7 @@ export default function App() {
       heading?.scrollIntoView({ block: 'start' })
       return
     }
-    if (intent || (page === 'sources' && sourceTarget && focusedSource.current !== sourceTarget)) return
+    if (intent || (page === 'task-cards' && taskCardReveal) || (page === 'sources' && sourceTarget && focusedSource.current !== sourceTarget)) return
     const element = content.current
     if (!element) return
     const saved = pageScroll.current[page]
@@ -306,6 +324,7 @@ export default function App() {
 
   async function refresh() {
     if (refreshing) return
+    if (usesTaskCards) setTaskCardRefresh(value => value + 1)
     setRefreshing(true)
     if (page === 'schedules' && document.activeElement?.closest('.error-notice')) {
       content.current?.querySelector<HTMLInputElement>('.schedule-toolbar input')?.focus()
@@ -329,15 +348,16 @@ export default function App() {
   const currentPage = pages.find(item => item.id === page)!
   const section = monitorPlugins.find(plugin => plugin.page.id === page)?.section
   const sampling = section ? snapshot[section] : undefined
-  const collectionDisabled = section ? !plugins[section] : !Object.values(plugins).some(Boolean)
-  const partiallyDisabled = !section && Object.values(plugins).some(enabled => !enabled)
-  const samplingError = bridgeError || (!collectionDisabled ? section === 'agents' ? agentError : sampling?.error : null)
-  const collecting = section ? plugins[section] && Boolean(sampling?.refreshing) : sourceGroups.some(group => plugins[group.id] && group.state.refreshing)
+  const collectionDisabled = usesTaskCards ? false : section ? !plugins[section] : !Object.values(plugins).some(Boolean)
+  const partiallyDisabled = !usesTaskCards && !section && Object.values(plugins).some(enabled => !enabled)
+  const samplingError = bridgeError || (usesTaskCards ? taskCardData.error : !collectionDisabled ? section === 'agents' ? agentError : sampling?.error : null)
+  const collecting = usesTaskCards ? taskCardData.loading : section ? plugins[section] && Boolean(sampling?.refreshing) : sourceGroups.some(group => plugins[group.id] && group.state.refreshing)
   const samplingDetail = section === 'system' && !systemInstalled ? systemInstalled === null ? t('正在读取插件状态。', 'Loading plugin status.') : t('请在“插件”中安装系统监控。', 'Install System monitor from Plugins.') : collectionDisabled ? t('请在数据来源中开启采集；上游任务不受影响。', 'Enable collection in Data sources; upstream tasks are unaffected.') : partiallyDisabled ? t('仅更新已开启的来源；停用来源保留旧快照。', 'Only enabled sources update; disabled sources retain old snapshots.') : section === 'agents'
     ? samplingError ? t('会话更新异常 · 可重试', 'Session update failed · Retry available') : t(`会话事件订阅 · ${collecting && !paused ? '连接中' : '持续更新'}`, `Session events · ${collecting && !paused ? 'Connecting' : 'Live'}`)
     : section
       ? t(`每 ${monitorPlugins.find(plugin => plugin.section === section)!.intervalMs / 1000} 秒 · ${collecting && !paused ? '采集中' : `最近成功 ${displayTime(sampling?.data?.collectedAt)}`}`, `Every ${monitorPlugins.find(plugin => plugin.section === section)!.intervalMs / 1000}s · ${collecting && !paused ? 'Collecting' : `Last success ${displayTime(sampling?.data?.collectedAt)}`}`)
-      : monitorPlugins.filter(plugin => plugins[plugin.section]).map(plugin => t(...plugin.label) + ' ' + plugin.intervalMs / 1000 + 's').join(' · ')
+      : usesTaskCards ? t('本机任务卡 · 每 5 秒读取', 'Local task cards · Read every 5s')
+        : monitorPlugins.filter(plugin => plugins[plugin.section]).map(plugin => t(...plugin.label) + ' ' + plugin.intervalMs / 1000 + 's').join(' · ')
   const agentEvidenceCurrent = plugins.agents && !agentError && !bridgeError
   const agentMotion = !paused && visible && agentEvidenceCurrent
   const agentFrozenAt = plugins.agents ? frozenAt : frozenAt ?? (agents ? Date.parse(agents.collectedAt) : 0)
@@ -404,22 +424,20 @@ export default function App() {
           detail: t('整个采集分区持续失败或恢复时通知。', 'Notify when this collection section remains unavailable or recovers.') }, ...group.sources])} /> : <>
       <UpdateNotice onOpen={() => { focusUpdates.current = true; navigate('settings') }} />
       {paused && <div className="pause-note"><Pause trigger="none" size={14} />{t('当前显示已冻结；已开启的来源继续采集。点击“继续”查看最新状态。', 'The display is frozen; enabled sources keep collecting. Resume to see the latest state.')}</div>}
-      {(section || page === 'overview') && sourceGroups.filter(group => (!section || group.id === section) && (plugins[group.id] || group.contribution)).map(group => <CollectionStatus key={group.id} enabled={plugins[group.id]} collectedAt={group.state.data?.collectedAt} label={group.title} />)}
+      {(section || page === 'overview') && sourceGroups.filter(group => group.id === (section ?? 'agents') && (plugins[group.id] || group.contribution)).map(group => <CollectionStatus key={group.id} enabled={plugins[group.id]} collectedAt={group.state.data?.collectedAt} label={group.title} />)}
       {(page === 'overview' || page === 'agents') && <CollectorError error={agentError} onRetry={() => void refresh()} />}
-      {sourceGroups.filter(group => group.id !== 'agents' && (page === 'overview' || section === group.id) && plugins[group.id]).map(group => <CollectorError key={group.id} error={group.state.error} onRetry={() => void refresh()} />)}
-      {Object.entries(renderer.errors).map(([id, error]) => <CollectorError key={id} error={error} onRetry={renderer.retry} />)}
-      {page === 'overview' && <>
-        <div className="summary-strip"><PluginSlot contributions={renderer.contributions} slot="Summary" context={pluginContext} /></div>
-        <div className="overview-grid"><PluginSlot contributions={renderer.contributions} slot="Overview" context={pluginContext} />{(systemInstalled !== true || systemItem?.error) && <section className="panel health-panel"><SystemPluginNotice onOpen={() => navigate('plugins')} /></section>}</div>
-        <PluginSlot contributions={renderer.contributions} slot="OverviewAfter" context={pluginContext} />
-        <div className="overview-note"><CircleHelp trigger="none" size={15} /><span>{t('统计范围以本机可读取的数据为准。', 'Counts reflect locally readable data. ')}{issues > 0 ? t(`${issues} 个来源存在限制。`, `${issues} sources have limitations.`) : t('进程存活不代表模型正在生成。', 'A live process does not prove model generation.')}</span><button className="text-button" onClick={() => setPage('sources')}>{t('查看数据来源', 'View data sources')}<ChevronRight trigger="none" size={14} /></button></div>
-      </>}
+      {sourceGroups.filter(group => group.id !== 'agents' && section === group.id && plugins[group.id]).map(group => <CollectorError key={group.id} error={group.state.error} onRetry={() => void refresh()} />)}
+      {Object.entries(renderer.errors).filter(([id]) => page !== 'overview' || id === 'agents').map(([id, error]) => <CollectorError key={id} error={error} onRetry={renderer.retry} />)}
+      {page === 'overview' && <ProjectBoard data={taskCardData} active={taskCardActive} agents={agents} agentCurrent={agentEvidenceCurrent && !paused && visible}
+        view={boardView} onViewChange={setBoardView} onOpenAgent={agent => openTarget(agentTarget(agent))} onOpenAgents={() => navigate('agents')}
+        onOpenCard={openTaskCard} onOpenCards={() => navigate('task-cards')} />}
       {section && (section === 'system' && systemInstalled !== true ? <div className="panel"><SystemPluginNotice onOpen={() => navigate('plugins')} /></div> : <PluginPage contribution={renderer.contributions.find(plugin => plugin.section === section)} enabled={plugins[section]} error={renderer.errors[monitorPlugins.find(plugin => plugin.section === section)!.id]} context={pluginContext} retry={renderer.retry} />)}
+      {page === 'task-cards' && <TaskCardsView active={taskCardActive} data={taskCardData} view={taskCardView} onViewChange={setTaskCardView} revealId={taskCardReveal} onRevealed={clearTaskCardReveal} />}
       {page === 'sources' && <><div className="source-intro"><Server trigger="none" size={20} /><p>{t('仅查询本机，不连接云端账号。未授权或未公开的数据不会推算为零；采集失败时会保留上次成功数据并提示。', 'Local queries only, without cloud accounts. Unavailable data is never counted as zero. Failed collection preserves the last successful data and shows an error.')}</p></div>
         {sourceTarget && <p className="footnote source-navigation-note" tabIndex={-1}>{sourceGroups.find(group => group.id === sourceTarget.section)?.sources.some(source => source.id === sourceTarget.id) ? t('已定位指定数据来源。', 'The requested source is selected.') : t('指定来源已不在当前快照中。', 'The requested source is no longer in the current snapshot.')} <button className="text-button" onClick={() => { setSourceTarget(null); navigation.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus() }}>{t('关闭定位', 'Dismiss selection')}</button></p>}
         <SourcePanels groups={sourceGroups} live={!paused && visible} /></>}
       </>}
-      <footer className="page-footer"><span>OC Chan</span><span><PluginSlot contributions={renderer.contributions} slot="Footer" context={pluginContext} />{paused ? t(' · 显示已暂停', ' · Display paused') : ''}</span></footer>
+      <footer className="page-footer"><span>OC Chan</span><span>{page !== 'overview' && <PluginSlot contributions={renderer.contributions} slot="Footer" context={pluginContext} />}{paused ? t(' · 显示已暂停', ' · Display paused') : ''}</span></footer>
       </main>
     </div>
   </div>

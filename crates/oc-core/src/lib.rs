@@ -13,6 +13,7 @@ pub mod process;
 pub mod resources;
 pub mod settings;
 pub mod schedules;
+pub mod task_cards;
 pub mod tern;
 pub mod worker;
 #[cfg(feature = "acceptance")]

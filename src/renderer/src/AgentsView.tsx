@@ -1,7 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import ArrowRight from 'kubai-icons-react/icons/arrow-right'
-import Bot from 'kubai-icons-react/icons/bot'
-import CornerDownRight from 'kubai-icons-react/icons/corner-down-right'
 import Search from 'kubai-icons-react/icons/search'
 import CircleX from 'kubai-icons-react/icons/circle-x'
 import type { AgentInfo, AgentSnapshot } from '../../shared/types'
@@ -16,22 +14,6 @@ import { MAX_SAVED_TOPOLOGY_NODES, MAX_VIEW_QUERY_LENGTH, type AgentViewState, t
 import './detail-source-reasons.css'
 
 const EMPTY_AGENTS: AgentInfo[] = []
-
-export function AgentTable({ agents, onSelect, pausedAt }: { agents: AgentInfo[]; onSelect: (agent: AgentInfo) => void; pausedAt: number | null }) {
-  const { t } = useI18n()
-  const recentAgents = useRecentAgents(agents, pausedAt)
-  return <div className="table-scroll"><table className="data-table agent-table">
-    <thead><tr><th>{t('Agent / 项目', 'Agent / Project')}</th><th>{t('运行时', 'Runtime')}</th><th>{t('状态 / 近期调用', 'Status / Recent calls')}</th><th>PID</th><th className="numeric">CPU</th><th className="numeric">{t('内存', 'Memory')}</th></tr></thead>
-    <tbody>{recentAgents.map(agent => <tr key={agent.id}>
-      <td><button className="entity-button" onClick={() => onSelect(agent)}>{agent.kind === 'subagent' ? <CornerDownRight trigger="none" size={17} /> : <span className="agent-avatar"><Bot trigger="none" size={17} /></span>}<span className="entity-text"><strong title={agent.summary || agent.name}>{agent.summary || agent.name}</strong><small title={agent.cwd}>{agent.kind === 'subagent' ? t('子代理', 'Subagent') : agent.cwd || t('工作目录不可见', 'Working directory unavailable')}</small></span></button></td>
-      <td><span className="runtime-label">{agent.runtime}</span></td>
-      <td><div className="agent-state-cell"><Badge state={agent.state} /><AgentActivity agent={agent} /></div></td>
-      <td className="mono muted">{agent.pid}</td>
-      <td className="numeric mono">{agent.cpuPercent !== undefined ? `${agent.cpuPercent.toFixed(1)}%` : '—'}</td>
-      <td className="numeric mono">{bytes(agent.memoryBytes)}</td>
-    </tr>)}</tbody>
-  </table></div>
-}
 
 function AgentStateReason({ agent, onSource }: { agent: AgentInfo; onSource: (target: Extract<NavigationTarget, { kind: 'source' }>) => void }) {
   const { t } = useI18n()

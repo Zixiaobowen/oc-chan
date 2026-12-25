@@ -15,10 +15,14 @@ const menuKeys = ['outsideClick', 'escapeRestoresAgent', 'shiftF10', 'tabDismiss
 const collectorsSections = ['agents', 'events', 'schedules', 'system']
 const collectorsRecovery = ['errorShown', 'recovered', 'lateRejectionIgnored']
 const eventsRecovery = ['oldPageRetained', 'focusRetained', 'retrySucceeded']
+const boardObservations = ['grouped', 'boundedStages', 'focusRestored', 'liveStage', 'fitsWindow']
+const taskCardObservations = ['sharedProjectCard', 'invalidFileVisible', 'handoffUpdated', 'pauseAndAutomaticRefresh']
 const smokeStages = {
   'tern-hidden': [menuOpen, menuActions],
   'collectors-hidden': ['sections-and-sources', 'collectors-retry-error-recovery'],
   'events-hidden': ['events-real-ipc-failure-retry-and-cancellation'],
+  'project-board-hidden': ['project-board-navigation-and-progress'],
+  'task-cards-hidden': ['task-cards-real-files-and-handoff', 'task-card-canvas', 'task-cards-ipc-boundaries'],
 }
 
 export function diagnostic(error) {
@@ -172,10 +176,31 @@ function collectRecovery(check, matching, facts) {
   return keys.every(key => facts[key]) ? 'passed' : 'failed'
 }
 
+function collectTaskCards(matching, facts) {
+  const [filesStage, canvasStage, ipcStage] = smokeStages['task-cards-hidden']
+  const files = matching.get(filesStage), canvas = matching.get(canvasStage), ipc = matching.get(ipcStage)
+  for (const key of taskCardObservations) if (typeof files?.[key] === 'boolean') facts[key] = files[key]
+  if (Number.isSafeInteger(files?.cards) && files.cards >= 0) facts.cards = files.cards
+  if (Number.isSafeInteger(ipc?.rejectedRequests) && ipc.rejectedRequests >= 0) facts.rejectedRequests = ipc.rejectedRequests
+  if (Array.isArray(canvas?.widths) && canvas.widths.length <= 16 && canvas.widths.every(Number.isSafeInteger)) {
+    facts.canvasWidths = canvas.widths
+    facts.canvasWidthsVerified = canvas.status === 'passed' && canvas.widths.length === 2 && canvas.widths[0] === 1280 && canvas.widths[1] === 880
+  }
+  if (['cards', 'rejectedRequests', 'canvasWidthsVerified', ...taskCardObservations].some(key => !Object.hasOwn(facts, key))) return 'incomplete'
+  return facts.cards === 5 && facts.rejectedRequests === 4 && facts.canvasWidthsVerified && taskCardObservations.every(key => facts[key]) ? 'passed' : 'failed'
+}
+
 function matchSmoke(check, result, matching, facts) {
   if (!result) return 'incomplete'
   const cleanup = smokeCleanup(check, result, facts)
-  const stages = check === 'tern-hidden' ? collectTopology(matching, facts) : collectRecovery(check, matching, facts)
+  let stages
+  if (check === 'project-board-hidden') {
+    const board = matching.get(smokeStages[check][0])
+    for (const key of boardObservations) if (typeof board?.[key] === 'boolean') facts[key] = board[key]
+    stages = boardObservations.some(key => !Object.hasOwn(facts, key)) ? 'incomplete'
+      : boardObservations.every(key => facts[key]) ? 'passed' : 'failed'
+  } else if (check === 'task-cards-hidden') stages = collectTaskCards(matching, facts)
+  else stages = check === 'tern-hidden' ? collectTopology(matching, facts) : collectRecovery(check, matching, facts)
   if (!cleanup) return 'incomplete'
   if (facts.exitCode !== 0 || !result.complete || result.errors.length || [...matching.values()].some(stage => stage.status === 'failed')) return 'failed'
   return matching.size === smokeStages[check].length ? stages : 'incomplete'

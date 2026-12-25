@@ -5,6 +5,7 @@ import type { SettingsApi, SettingsSnapshot } from '../../shared/settings'
 import type { UpdatesApi, UpdateSnapshot } from '../../shared/updates'
 import type { MarketplaceApi, MarketplaceSnapshot } from '../../shared/marketplace'
 import type { StartupRecoveryApi } from '../../shared/startup-recovery'
+import { decodeTaskCardCatalog, type TaskCardsApi, type TaskCardListResponse } from '../../shared/task-cards'
 import { registerDesktopVisibility } from './desktop-visibility'
 
 type Messages = {
@@ -345,6 +346,11 @@ export async function initializeDesktop(onFailure: (error: Error) => void): Prom
       cancel: () => call('marketplace_cancel'), subscribe: listener => subscribe('marketplace', listener)
     })
     if (registration.view === 'main') {
+      window.taskCards = Object.freeze<TaskCardsApi>({
+        list: async (projectPath?: string) => decodeTaskCardCatalog(
+          await call<TaskCardListResponse>('task_cards_list', projectPath ? { projectPath } : {})
+        )
+      })
       window.appUpdates = Object.freeze<UpdatesApi>({
         snapshot: async () => { await barrier(); return call('updates_snapshot') },
         check: () => call('updates_check'),

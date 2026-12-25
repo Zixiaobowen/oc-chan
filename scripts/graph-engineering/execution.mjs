@@ -7,10 +7,10 @@ import { requireThat } from './contracts.mjs'
 
 const runner = fileURLToPath(new URL('./ci-runner.mjs', import.meta.url))
 const logLimit = 256 * 1024
-export const hiddenScenarios = Object.freeze({ 'tern-hidden': 'topology', 'collectors-hidden': 'collectors', 'events-hidden': 'events' })
+export const hiddenScenarios = Object.freeze({ 'tern-hidden': 'topology', 'collectors-hidden': 'collectors', 'events-hidden': 'events', 'project-board-hidden': 'project-board', 'task-cards-hidden': 'task-cards' })
 const jsTests = new Set(Object.values(suites).flat())
 const deadlines = { 'ci-js': 11 * 60_000, 'ci-js-targeted': 11 * 60_000, 'ci-rust': 30 * 60_000, 'tern-hidden': 21 * 60_000,
-  'collectors-hidden': 21 * 60_000, 'events-hidden': 21 * 60_000, 'local-app-gate': 30_000 }
+  'collectors-hidden': 21 * 60_000, 'events-hidden': 21 * 60_000, 'project-board-hidden': 21 * 60_000, 'task-cards-hidden': 21 * 60_000, 'local-app-gate': 30_000 }
 export const isExecutable = check => Object.hasOwn(deadlines, check)
 export const isImplementationCheck = check => ['ci-js', 'ci-rust', 'local-app-gate'].includes(check)
 
@@ -35,7 +35,9 @@ export function checkCommand(root, check, output, scope) {
     case 'ci-rust': return [runner, check, ...scope]
     case 'tern-hidden':
     case 'collectors-hidden':
-    case 'events-hidden': return [path.join(root, 'scripts/smoke-renderer.mjs'), '--scenario', hiddenScenarios[check], '--out', path.join(output, 'renderer')]
+    case 'events-hidden':
+    case 'project-board-hidden':
+    case 'task-cards-hidden': return [path.join(root, 'scripts/smoke-renderer.mjs'), '--scenario', hiddenScenarios[check], '--out', path.join(output, 'renderer')]
     case 'local-app-gate': return [path.join(root, 'scripts/check-local-apps.mjs')]
   }
 }

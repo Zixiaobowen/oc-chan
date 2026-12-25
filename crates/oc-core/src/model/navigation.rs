@@ -4,7 +4,7 @@ use crate::error::{Error, Result, validate_text};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum AppPage { Overview, Agents, Schedules, Events, System, Sources, Plugins, Settings }
+pub enum AppPage { Overview, Agents, Schedules, #[serde(rename = "task-cards")] TaskCards, Events, System, Sources, Plugins, Settings }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum NavigationTarget {

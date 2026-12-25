@@ -387,7 +387,6 @@
 .agent-activity-mark { display: inline-flex; flex: 0 0 11px; height: 7px; align-items: center; }
 .agent-activity-mark::after { content: ''; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .topology-node-note > .agent-activity { flex: 1; }
-.agent-state-cell { display: grid; justify-items: start; gap: 4px; max-width: 190px; }
 .agent-activity-explanation { display: block; margin-top: 5px; color: var(--muted); font-size: calc(11px * var(--font-scale)); line-height: 1.6; }
 .topology-motion-legend { flex-basis: 100%; line-height: 1.6; }
 .topology-legend-stream {
@@ -415,7 +414,6 @@
 }
 
 @media (max-width: 960px) {
-  .agent-state-cell { max-width: 145px; }
   .topology-motion-legend { font-size: calc(10px * var(--font-scale)); }
 }
 
